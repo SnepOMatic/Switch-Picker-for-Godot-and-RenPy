@@ -12,6 +12,7 @@ static int set_engine_button(int i, char *btn, size_t bsz, char *info, size_t is
     SDL_UnlockMutex(g_upd.lock);
 
     if (!it.installed[0]) snprintf(info, isz, "Not installed");
+    else if (!strcmp(it.installed, "?")) snprintf(info, isz, "Unknown version");
     else if (!it.installed_build) snprintf(info, isz, "%s (built on a PC)", it.installed);
     else snprintf(info, isz, "%s", it.installed);
 
@@ -119,7 +120,7 @@ static int settings_ui(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font) {
                 char btn[32], info[120];
                 int en = set_engine_button(r, btn, sizeof btn, info, sizeof info);
                 draw_text_left(ren, font, g_upd.item[r].name, left, y, lc);
-                draw_text_left(ren, font, info, left + 190, y, dim);
+                draw_text_left(ren, font, info, left + 220, y, dim);
                 set_draw_button(ren, font, btn, right, y, en, r == sel);
             } else if (r == SET_RENDERER) {
                 draw_text_left(ren, font, "3D renderer (Godot)", left, y, lc);

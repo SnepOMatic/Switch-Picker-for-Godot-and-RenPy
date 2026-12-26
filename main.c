@@ -2794,7 +2794,7 @@ int game_picker_run(void) {
                         running = 0;
                     } else {
                         snprintf(toast, sizeof toast, games[sel].csharp && engine_enabled(games[sel].engine, games[sel].godot_major)
-                                     ? "This C# game needs the .NET files on the SD card." : "This game's engine isn't installed: press + to install it.");
+                                     ? "This C# game needs .NET: press + to install it." : "This game's engine isn't installed: press + to install it.");
                         toast_until = SDL_GetTicks() + 4000;
                     }
                 }
@@ -3034,7 +3034,7 @@ int game_picker_run(void) {
 					SDL_SetRenderDrawBlendMode(ren, SDL_BLENDMODE_BLEND);
 					SDL_SetRenderDrawColor(ren, 0, 0, 0, 190);
 					SDL_RenderFillRect(ren, &strip);
-					draw_text_centered(ren, font, engine_enabled(games[i].engine, games[i].godot_major) ? "Needs the .NET files" : "Engine not installed", ix + ICON / 2, iy + ICON - 30,
+					draw_text_centered(ren, font, engine_enabled(games[i].engine, games[i].godot_major) ? "Needs .NET (press +)" : "Engine not installed", ix + ICON / 2, iy + ICON - 30,
 									   ICON - 8, (SDL_Color){ 255, 190, 120, 255 });
 				}
 				

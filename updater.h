@@ -16,12 +16,16 @@
    The connection must be verified: unlike the itch.io tab there is no fallback, since
    what's downloaded here is run.
 
+   ".NET for C# games" is a zip instead: the .NET class library both Godot engines need for
+   C# games, unpacked into UPD_DOTNET_DIR. Its version is in version.txt there, written last.
+
    The picker can't replace itself while it runs (its romfs keeps the file open): it's
    downloaded, then main() swaps it in and restarts the picker (upd_apply_self). */
 
 #define GH_RELEASE(repo) "https://github.com/SnepOMatic/" repo "/releases/latest/download/"
 
-enum { UPD_GODOT4 = 0, UPD_GODOT3, UPD_RENPY, UPD_PICKER, UPD_COUNT };
+enum { UPD_GODOT4 = 0, UPD_GODOT3, UPD_RENPY, UPD_DOTNET, UPD_PICKER, UPD_COUNT };
+#define UPD_DOTNET_DIR "sdmc:/switch/godot4/dotnet/"
 enum { UPD_REPO_GODOT = 0, UPD_REPO_RENPY, UPD_REPO_PICKER, UPD_REPOS };
 static const char *const upd_repo_url[UPD_REPOS] = {
     GH_RELEASE("godot"), GH_RELEASE("RenPy-Switch"), GH_RELEASE("Switch-Picker-for-Godot-and-RenPy") };
@@ -57,6 +61,7 @@ static struct {
         [UPD_GODOT4] = { .id = "godot4", .name = "Godot 4", .def_path = GODOT4_NRO, .repo = UPD_REPO_GODOT },
         [UPD_GODOT3] = { .id = "godot3", .name = "Godot 3", .def_path = GODOT3_NRO, .repo = UPD_REPO_GODOT },
         [UPD_RENPY]  = { .id = "renpy",  .name = "Ren'Py",  .def_path = RENPY_NRO,  .repo = UPD_REPO_RENPY },
+        [UPD_DOTNET] = { .id = "dotnet", .name = ".NET (C# games)", .def_path = "sdmc:/switch/dotnet.zip", .repo = UPD_REPO_GODOT },
         [UPD_PICKER] = { .id = "picker", .name = "Game Picker", .def_path = "sdmc:/switch/game_picker.nro", .repo = UPD_REPO_PICKER },
     },
 };
@@ -92,10 +97,26 @@ static int upd_nro_version(const char *path, char *out, size_t osz) {
     return ok;
 }
 
+/* The unpacked .NET files: their version, "?" if they were copied by hand (or an update
+   was interrupted), "" if there are none. */
+static void upd_dotnet_version(char *out, size_t osz) {
+    out[0] = 0;
+    FILE *f = fopen(UPD_DOTNET_DIR "version.txt", "r");
+    if (f) {
+        if (!fgets(out, (int)osz, f)) out[0] = 0;
+        fclose(f);
+        out[strcspn(out, "\r\n")] = 0;
+    }
+    struct stat st;
+    if (stat(DOTNET_CORELIB, &st) != 0) out[0] = 0;
+    else if (!out[0]) snprintf(out, osz, "?");
+}
+
 static void upd_read_installed(void) {
     for (int i = 0; i < UPD_COUNT; i++) {
         upd_item *it = &g_upd.item[i];
         if (i == UPD_PICKER) snprintf(it->installed, sizeof it->installed, "%s", LOADER_VERSION);  /* the running one */
+        else if (i == UPD_DOTNET) upd_dotnet_version(it->installed, sizeof it->installed);
         else upd_nro_version(it->path, it->installed, sizeof it->installed);
         it->installed_build = upd_build_of(it->installed);
     }
@@ -138,8 +159,8 @@ static int upd_json(const char *s, const char *e, const char *key, char *out, si
 }
 
 /* A plain file name, so it can only land where we put it. */
-static int upd_name_ok(const char *s) {
-    if (!*s || *s == '.' || !ends_with_ci(s, ".nro")) return 0;
+static int upd_name_ok(const char *s, const char *ext) {
+    if (!*s || *s == '.' || !ends_with_ci(s, ext)) return 0;
     for (; *s; s++)
         if (!isalnum((unsigned char)*s) && *s != '_' && *s != '-' && *s != '.') return 0;
     return 1;
@@ -156,7 +177,7 @@ static int upd_parse_manifest(const char *js, int repo) {
         if (upd_json(p, e, "id", id, sizeof id) && upd_json(p, e, "version", ver, sizeof ver) &&
             upd_json(p, e, "file", file, sizeof file) && upd_json(p, e, "sha256", sha, sizeof sha) &&
             upd_json(p, e, "build", num, sizeof num) && upd_json(p, e, "size", size, sizeof size) &&
-            strlen(sha) == 64 && strspn(sha, "0123456789abcdef") == 64 && upd_name_ok(file) &&
+            strlen(sha) == 64 && strspn(sha, "0123456789abcdef") == 64 && upd_name_ok(file, !strcmp(id, "dotnet") ? ".zip" : ".nro") &&
             atoi(num) > 0 && atoll(size) > 0) {
             for (int i = 0; i < UPD_COUNT; i++) {
                 upd_item *it = &g_upd.item[i];
@@ -281,6 +302,40 @@ static int upd_swap(const char *path) {
     return 1;
 }
 
+/* Unpacks the .NET files. Only plain names in the folders the engines look in. */
+static int upd_unpack_dotnet(const char *zip, const char *version) {
+    static const char *const dirs[] = { "framework/", "etc/" };
+    zipf z;
+    if (!zip_open(&z, zip)) return 0;
+    int files = 0, ok = 1;
+    mkdir("sdmc:/switch/godot4", 0777);
+    mkdir("sdmc:/switch/godot4/dotnet", 0777);
+    remove(UPD_DOTNET_DIR "version.txt");
+    for (size_t d = 0; d < sizeof dirs / sizeof *dirs; d++) {
+        char p[300];
+        snprintf(p, sizeof p, UPD_DOTNET_DIR "%.*s", (int)strlen(dirs[d]) - 1, dirs[d]);
+        mkdir(p, 0777);
+    }
+    for (int i = 0; i < z.count && ok && !g_upd.quit; i++) {
+        const char *n = z.entries[i].name, *base = NULL;
+        for (size_t d = 0; d < sizeof dirs / sizeof *dirs; d++)
+            if (!strncmp(n, dirs[d], strlen(dirs[d]))) base = n + strlen(dirs[d]);
+        if (!base || !*base || *base == '.' || strlen(n) > 200 ||
+            strspn(base, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != strlen(base)) continue;
+        char p[300];
+        snprintf(p, sizeof p, UPD_DOTNET_DIR "%s", n);
+        ok = zip_extract_to_file(&z, &z.entries[i], p);
+        files++;
+    }
+    zip_close(&z);
+    struct stat st;
+    if (!ok || g_upd.quit || !files || stat(DOTNET_CORELIB, &st) != 0) return 0;
+    FILE *f = fopen(UPD_DOTNET_DIR "version.txt", "w");
+    if (!f) return 0;
+    fprintf(f, "%s\n", version);
+    return fclose(f) == 0;
+}
+
 static void upd_download(int idx) {
     upd_item it;
     SDL_LockMutex(g_upd.lock);
@@ -331,7 +386,14 @@ static void upd_download(int idx) {
         picker_log("update: picker %s downloaded, restarting to use it", it.avail);
         return;
     }
-    if (!upd_swap(it.path)) {
+    if (idx == UPD_DOTNET) {
+        int ok = upd_unpack_dotnet(neu, it.avail);
+        remove(neu);
+        if (!ok) {
+            if (!g_upd.quit) upd_fail("Couldn't unpack the .NET files (is the SD card full?).");
+            return;
+        }
+    } else if (!upd_swap(it.path)) {
         remove(neu);
         upd_fail("Couldn't replace %s. Is it in use?", it.path);
         return;

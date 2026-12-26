@@ -123,10 +123,11 @@ ENGINES=(
   # the repo root). .NET only starts for games exported with C#; the 768 MB managed
   # heap is reserved only when the picker passes --switch-dotnet (C# games), so
   # GDScript games keep the whole heap (godot-switch/platform/switch/switch_dotnet.cpp).
-  # C# games also need the .NET 9 class library and our GodotSharp.dll in
-  # sdmc:/switch/godot4/dotnet/. Objects get a .mono suffix.
+  # C# games also need the .NET 9 class library in sdmc:/switch/godot4/dotnet/. Objects get a .mono suffix.
   # (Was two builds, godot4 and godot4mono -> godot4_mono_loader.nro, until 2026-11.)
-  "godot4|../godot-switch|-|if [ ! -f thirdparty/uam/generated/glsl/glsl_parser.cpp ]; then bash drivers/deko3d/uam_generate.sh; fi && scons fast_unsafe=${FAST_UNSAFE:-yes} platform=switch target=template_release deko3d=yes deko3d_debug=${DEKO3D_DEBUG:-no} disable_xr=no disable_path_overrides=no module_mono_enabled=yes mono_nx_root=${MONO_NX_ROOT:-../mono-nx} voxel_gpu=no voxel_sqlite=no voxel_tests=no lto=${GODOT4_LTO:-full} -j${JOBS}|bin/switch_template_release.mono.nro|godot4_loader.nro"
+  # generate_glue.sh makes the GodotSharp.dll that ships inside the .nro. It builds the
+  # Linux editor for that, so it takes a while, but only once per Godot version.
+  "godot4|../godot-switch|-|if [ ! -f thirdparty/uam/generated/glsl/glsl_parser.cpp ]; then bash drivers/deko3d/uam_generate.sh; fi && if ! bash misc/switch/generate_glue.sh; then echo 'C# games will need GodotSharp.dll on the SD card'; fi && scons fast_unsafe=${FAST_UNSAFE:-yes} platform=switch target=template_release deko3d=yes deko3d_debug=${DEKO3D_DEBUG:-no} disable_xr=no disable_path_overrides=no module_mono_enabled=yes mono_nx_root=${MONO_NX_ROOT:-../mono-nx} voxel_gpu=no voxel_sqlite=no voxel_tests=no lto=${GODOT4_LTO:-full} -j${JOBS}|bin/switch_template_release.mono.nro|godot4_loader.nro"
   # The PC shader baker for Godot 4 games (prebuild_shaders.sh): a Linux x86_64
   # build of the same engine with deko3d_shader_baker=yes, which bakes a game's
   # shaders for the Switch with our uam fork linked in. template_debug: it only runs
@@ -183,6 +184,22 @@ build_one(){
   )
 }
 
+# Godot 4.8's build needs the zstandard module for Python. If it isn't installed, put a
+# copy next to the build output, for the Python that runs scons.
+godot4_python() {
+  local py dir
+  py="$(head -1 "$(command -v scons)" | sed -n 's/^#! *//p')"
+  [ -n "$py" ] || py=python3
+  $py -c 'import zstandard' 2>/dev/null && return 0
+  dir="$SCRIPT_DIR/build_wsl/python"
+  if ! PYTHONPATH="$dir" $py -c 'import zstandard' 2>/dev/null; then
+    info "Installing Python's zstandard module in $dir"
+    $py -m pip install --quiet --target "$dir" zstandard || python3 -m pip install --quiet --target "$dir" zstandard ||
+      { err "Install it by hand: sudo apt install python3-zstandard"; return 1; }
+  fi
+  export PYTHONPATH="$dir${PYTHONPATH:+:$PYTHONPATH}"
+}
+
 # --- run -------------------------------------------------------------------
 mkdir -p "$OUT_DIR"
 want=("$@")
@@ -201,6 +218,8 @@ for row in "${ENGINES[@]}"; do
     for w in "${want[@]}"; do [[ "$w" == "$name" ]] && skip=0; done
     (( skip )) && continue
   fi
+
+  [[ "$name" == godot4 || "$name" == baker ]] && { godot4_python || true; }
 
   if build_one "$name" "$rel" "$branch" "$cmd" "$artifact" "$dest"; then
     done_ok+=("$name ($branch) -> $dest")

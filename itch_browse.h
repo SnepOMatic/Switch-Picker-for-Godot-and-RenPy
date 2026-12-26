@@ -86,6 +86,7 @@ static struct {
     int upload_count;
     int uploads_ready;
     char uploads_note[200];
+    char about[900];               /* start of the page's own text */
     char uploads_page[700];        /* page the uploads came from (game or download page) */
     char uploads_key[120];         /* download page key (phase 2), "" on the game page */
 
@@ -157,6 +158,15 @@ static void html_text(const char *s, const char *e, char *out, size_t osz) {
                 else if (!strcmp(ent, "quot")) cp = '"';
                 else if (!strcmp(ent, "apos")) cp = '\'';
                 else if (!strcmp(ent, "nbsp")) cp = ' ';
+                else if (!strcmp(ent, "lsquo")) cp = 0x2018;
+                else if (!strcmp(ent, "rsquo")) cp = 0x2019;
+                else if (!strcmp(ent, "ldquo")) cp = 0x201C;
+                else if (!strcmp(ent, "rdquo")) cp = 0x201D;
+                else if (!strcmp(ent, "ndash")) cp = 0x2013;
+                else if (!strcmp(ent, "mdash")) cp = 0x2014;
+                else if (!strcmp(ent, "hellip")) cp = 0x2026;
+                else if (!strcmp(ent, "bull")) cp = 0x2022;
+                else if (!strcmp(ent, "copy")) cp = 0xA9;
                 else if (ent[0] == '#') cp = (ent[1] == 'x' || ent[1] == 'X') ? strtol(ent + 2, NULL, 16) : strtol(ent + 1, NULL, 10);
                 if (cp > 0) {
                     /* UTF-8 encode */
@@ -178,6 +188,81 @@ static void html_text(const char *s, const char *e, char *out, size_t osz) {
     if (a != out) memmove(out, a, strlen(a) + 1);
     size_t l = strlen(out);
     while (l && isspace((unsigned char)out[l - 1])) out[--l] = 0;
+}
+
+/* The start of a game page's description as plain text: whole paragraphs until there is
+   enough for the panel. Falls back to the page's one-line summary. */
+static void itch_parse_about(const char *html, char *out, size_t osz) {
+    out[0] = 0;
+    const char *s = strstr(html, "formatted_description");
+    if (s && (s = strchr(s, '>'))) {
+        s++;
+        int depth = 1, space = 0;
+        size_t o = 0;
+        while (*s && depth > 0 && o + 8 < osz) {
+            if (*s == '<') {
+                const char *gt = strchr(s, '>');
+                if (!gt) break;
+                const int closing = s[1] == '/';
+                const char *t = s + 1 + closing;
+                size_t tl = 0;
+                while (isalnum((unsigned char)t[tl])) tl++;
+#define ITCH_TAG(n) (tl == sizeof(n) - 1 && !strncasecmp(t, n, sizeof(n) - 1))
+                if (ITCH_TAG("div")) depth += closing ? -1 : 1;
+                else if (!closing && (ITCH_TAG("script") || ITCH_TAG("style") || ITCH_TAG("iframe"))) {
+                    char end[12];
+                    snprintf(end, sizeof end, "</%.*s", (int)tl, t);
+                    const char *e = ci_strstr(gt, end);
+                    gt = e ? strchr(e, '>') : NULL;
+                    if (!gt) break;
+                }
+                /* Blocks end the line; inline tags (b, a, span) don't even add a space. */
+                if (ITCH_TAG("p") || ITCH_TAG("br") || ITCH_TAG("li") || ITCH_TAG("div") || ITCH_TAG("ul") || ITCH_TAG("ol") ||
+                    ITCH_TAG("tr") || ITCH_TAG("hr") || (tl == 2 && (t[0] == 'h' || t[0] == 'H') && isdigit((unsigned char)t[1]))) {
+                    space = 1;
+                    if (closing && o > 260) break;
+                }
+#undef ITCH_TAG
+                s = gt + 1;
+                continue;
+            }
+            if (isspace((unsigned char)*s)) { space = 1; s++; continue; }
+            char ch[8];
+            size_t cl = 1;
+            const unsigned char c = (unsigned char)*s;
+            if (c == '&') {
+                const char *semi = memchr(s, ';', strnlen(s, 10));
+                size_t el = semi ? (size_t)(semi - s) + 1 : 1;
+                html_text(s, s + el, ch, sizeof ch);
+                if (!ch[0]) { space = 1; s += el; continue; }          /* &nbsp; */
+                s += el;
+            } else {
+                cl = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+                if (strnlen(s, cl) < cl) break;
+                memcpy(ch, s, cl);
+                ch[cl] = 0;
+                s += cl;
+            }
+            /* The font has no emoji (4-byte characters), nor use for their selectors. */
+            if ((unsigned char)ch[0] >= 0xF0 || !strncmp(ch, "\xEF\xB8", 2) || !strcmp(ch, "\xE2\x80\x8D")) continue;
+            if (space && o) out[o++] = ' ';
+            space = 0;
+            cl = strlen(ch);
+            memcpy(out + o, ch, cl);
+            o += cl;
+        }
+        out[o] = 0;
+    }
+    if (strlen(out) < 20) {
+        const char *m = strstr(html, "property=\"og:description\"");
+        if (!m) m = strstr(html, "name=\"description\"");
+        const char *e = m ? strchr(m, '>') : NULL, *v = m ? strstr(m, "content=\"") : NULL;
+        if (v && e) {
+            v += 9;
+            const char *q = strchr(v, '"');
+            if (q && (size_t)(q - v) < osz) html_text(v, q, out, osz);
+        }
+    }
 }
 
 /* Value of attr="..." at or after p (before end); returns 1 on success. */
@@ -684,16 +769,18 @@ static int zip_extract_to_file(zipf *z, zentry *e, const char *path) {
     if (e->method == 0) {
         ok = copy_range(z->f, (uint64_t)data_off, e->csize, o);
     } else if (e->method == 8) {
-        static uint8_t in[128 * 1024], outb[256 * 1024];
+        /* Not static: the updater unpacks on its own thread. */
+        enum { IN_SZ = 128 * 1024, OUT_SZ = 256 * 1024 };
+        uint8_t *in = (uint8_t *)malloc(IN_SZ + OUT_SZ), *outb = in + IN_SZ;
         z_stream s;
         memset(&s, 0, sizeof s);
-        if (inflateInit2(&s, -MAX_WBITS) == Z_OK) {
+        if (in && inflateInit2(&s, -MAX_WBITS) == Z_OK) {
             fseek(z->f, data_off, SEEK_SET);
             uint32_t left = e->csize;
             int r = Z_OK;
             while (r != Z_STREAM_END) {
                 if (s.avail_in == 0) {
-                    size_t chunk = left > sizeof in ? sizeof in : left;
+                    size_t chunk = left > IN_SZ ? IN_SZ : left;
                     if (chunk == 0) break;
                     if (fread(in, 1, chunk, z->f) != chunk) break;
                     left -= (uint32_t)chunk;
@@ -701,17 +788,18 @@ static int zip_extract_to_file(zipf *z, zentry *e, const char *path) {
                     s.avail_in = (uInt)chunk;
                 }
                 s.next_out = outb;
-                s.avail_out = sizeof outb;
+                s.avail_out = OUT_SZ;
                 r = inflate(&s, Z_NO_FLUSH);
                 if (r != Z_OK && r != Z_STREAM_END) break;
-                size_t have = sizeof outb - s.avail_out;
-                if (have && fwrite(outb, 1, have, o) != have) break;
+                size_t have = OUT_SZ - s.avail_out;
+                if (have && fwrite(outb, 1, have, o) != have) { r = Z_ERRNO; break; }
             }
             ok = (r == Z_STREAM_END);
             inflateEnd(&s);
         }
+        free(in);
     }
-    fclose(o);
+    if (fclose(o) != 0) ok = 0;
     if (!ok) remove(path);
     return ok;
 }
@@ -1002,7 +1090,7 @@ static int itch_job_uploads(void *arg) {
     SDL_UnlockMutex(g_itch.lock);
     char err[160] = "", note[200] = "";
     itch_upload ups[ITCH_MAX_UPLOADS];
-    char page[700] = "", key[120] = "";
+    char page[700] = "", key[120] = "", about[900] = "";
     int n = 0;
     if (!itch_net_up()) snprintf(note, sizeof note, "No network.");
     else {
@@ -1012,6 +1100,7 @@ static int itch_job_uploads(void *arg) {
         char web_page[400] = "";
         if (st == 200 && b.data) {
             itch_find_web_build((const char *)b.data, web_page, sizeof web_page);
+            itch_parse_about((const char *)b.data, about, sizeof about);
             n = itch_parse_uploads((const char *)b.data, ups, ITCH_MAX_UPLOADS);
             snprintf(page, sizeof page, "%s", url);
             if (n == 0) {
@@ -1092,6 +1181,7 @@ static int itch_job_uploads(void *arg) {
     memcpy(g_itch.uploads, ups, sizeof(itch_upload) * (size_t)n);
     g_itch.upload_count = n;
     snprintf(g_itch.uploads_note, sizeof g_itch.uploads_note, "%s", note);
+    snprintf(g_itch.about, sizeof g_itch.about, "%s", about);
     g_itch.uploads_ready = 1;
     g_itch.job_running = 0;
     SDL_UnlockMutex(g_itch.lock);
@@ -1696,6 +1786,7 @@ static int itch_handle_event(SDL_Event *ev) {
                 g_itch.uploads_ready = 0;
                 g_itch.upload_count = 0;
                 g_itch.uploads_note[0] = 0;
+                g_itch.about[0] = 0;
                 SDL_UnlockMutex(g_itch.lock);
                 u->up_sel = 0;
                 if (itch_start_job(ITCH_JOB_UPLOADS, itch_job_uploads, NULL)) u->overlay = 1;
@@ -1736,6 +1827,49 @@ static void itch_draw_wrapped(SDL_Renderer *ren, TTF_Font *font, const char *tex
         p += best;
         while (*p == ' ') p++;
     }
+}
+
+/* The game's own text above its downloads: up to ITCH_ABOUT_LINES lines, left aligned.
+   Laid out once per text (measuring it every frame would be slow). Returns its height. */
+#define ITCH_ABOUT_LINES 6
+static int itch_draw_about(SDL_Renderer *ren, TTF_Font *font, const char *text, int x, int y, int max_w, SDL_Color col) {
+    static char laid[sizeof g_itch.about], line[ITCH_ABOUT_LINES][260];
+    static int lines;
+    if (strcmp(laid, text)) {
+        snprintf(laid, sizeof laid, "%s", text);
+        lines = 0;
+        const char *p = text;
+        while (*p && lines < ITCH_ABOUT_LINES) {
+            size_t best = 0, len = 0;
+            for (;;) {                                    /* add words while they fit */
+                while (p[len] == ' ') len++;
+                size_t next = len + strcspn(p + len, " ");
+                char trial[260];
+                if (next == len || next >= sizeof trial) break;
+                memcpy(trial, p, next);
+                trial[next] = 0;
+                int w = 0, h = 0;
+                TTF_SizeUTF8(font, trial, &w, &h);
+                if (w > max_w && best) break;             /* one over-long word: drawn cropped */
+                best = len = next;
+                if (w > max_w || !p[next]) break;
+            }
+            if (!best) break;
+            memcpy(line[lines], p, best);
+            line[lines][best] = 0;
+            p += best;
+            while (*p == ' ') p++;
+            lines++;
+        }
+        if (*p && lines) {                                /* more on the page */
+            char *l = line[lines - 1];
+            char *sp = strlen(l) > 40 ? strrchr(l, ' ') : NULL;
+            if (sp) *sp = 0;
+            strncat(l, "...", sizeof line[0] - strlen(l) - 1);
+        }
+    }
+    for (int i = 0; i < lines; i++) draw_text_left(ren, font, line[i], x, y + i * 28, col);
+    return lines ? lines * 28 + 16 : 0;
 }
 
 static void itch_draw_tile_image(SDL_Renderer *ren, SDL_Texture *t, SDL_Rect box) {
@@ -1910,10 +2044,11 @@ static void itch_draw(SDL_Renderer *ren, TTF_Font *title_font, TTF_Font *font) {
         if (u->overlay == 1) {
             if (!g_itch.uploads_ready)
                 draw_text_centered(ren, font, "Loading downloads...", SCREEN_W / 2, y + 40, panel.w - 40, dim);
-            else if (g_itch.upload_count == 0)
+            else y += itch_draw_about(ren, font, g_itch.about, panel.x + 34, y - 6, panel.w - 68, white);
+            if (g_itch.uploads_ready && g_itch.upload_count == 0)
                 itch_draw_wrapped(ren, font, g_itch.uploads_note, SCREEN_W / 2, y + 40, panel.w - 60, red);
-            else {
-                int visible = (panel.h - 120) / 44;
+            else if (g_itch.uploads_ready) {
+                int visible = (panel.y + panel.h - 50 - y) / 44;
                 int first = u->up_sel >= visible ? u->up_sel - visible + 1 : 0;
                 for (int i = first; i < g_itch.upload_count && i < first + visible; i++) {
                     itch_upload *up = &g_itch.uploads[i];

@@ -60,8 +60,8 @@ Copy them to `sdmc:/switch/engines/`:
 The picker works out the Godot version by itself. Games downloaded in the itch.io tab go to the right
 folder, and a Godot `.zip` or Windows/Linux executable is turned into a `.pck` on the way.
 
-**C# games** (Godot 3 and 4) also need the .NET 9 class library from [mono-nx](https://github.com/exelix11/mono-nx)
-in `sdmc:/switch/godot4/dotnet/framework/`. It isn't part of the engines.
+**C# games** (Godot 3 and 4) also need the .NET class library: install ".NET (C# games)" in Settings
+(<kbd>+</kbd>). It is built by [mono-nx](https://github.com/exelix11/mono-nx) and goes to `sdmc:/switch/godot4/dotnet/`.
 
 Not every game will run. Games that rely on Windows or Android plugins, for example, may not work.
 
@@ -116,7 +116,7 @@ Forgotten the PIN? Delete `sdmc:/switch/game_picker.lock`. Anyone who can edit t
 | Problem | Try this |
 | --- | --- |
 | "Full-memory mode required" | Hold <kbd>R</kbd> while starting an installed game to open the homebrew menu, not the album. |
-| A game is greyed out | Its engine isn't installed (<kbd>+</kbd>), or it's a C# game without the .NET files. |
+| A game is greyed out | Its engine isn't installed (<kbd>+</kbd>), or it's a C# game and .NET isn't installed (<kbd>+</kbd>). |
 | The first run stutters | Godot 4 is compiling the game's shaders. They're saved, so later runs are smoother. You can also [compile them on a PC](#compiling-shaders-on-a-pc). |
 | Graphics look wrong | Hold <kbd>L</kbd> while starting the game to use the other renderer. |
 | Buttons do nothing | The game may only read the keyboard. Press <kbd>Y</kbd> on it to map the buttons. |
