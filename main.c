@@ -3072,7 +3072,7 @@ int game_picker_run(void) {
         }
 
         char verbuf[64], cntbuf[300];
-        snprintf(verbuf, sizeof verbuf, "Loader Version: %s", LOADER_VERSION);
+        snprintf(verbuf, sizeof verbuf, "Version %s", LOADER_VERSION);
         if (tab == 1 && plock_locked(&g_lock_itch)) cntbuf[0] = 0;
         else if (tab == 1) itch_tags_label(cntbuf, sizeof cntbuf);
         else snprintf(cntbuf, sizeof cntbuf, "Games found: %d", count);
