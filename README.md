@@ -165,5 +165,9 @@ comments describe. Releases are built by GitHub Actions: see [RELEASING.md](RELE
 Built with [devkitPro](https://devkitpro.org) and libnx. Thanks to the [Godot](https://godotengine.org) and
 [Ren'Py](https://www.renpy.org) projects, and to [mono-nx](https://github.com/exelix11/mono-nx) for .NET on the Switch.
 
+## License
+
+[MIT](LICENSE). The bundled DejaVu Sans font has [its own license](https://dejavu-fonts.github.io/License.html), as do the engines.
+
 This is a personal, unofficial project. It isn't affiliated with Nintendo, the Godot Foundation, Ren'Py or itch.io, and
 comes without any warranty. Please only play games you have the right to use.
