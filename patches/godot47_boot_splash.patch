@@ -1,0 +1,59 @@
+--- a/platform/switch/godot_switch.cpp
++++ b/platform/switch/godot_switch.cpp
+@@ -69,6 +69,45 @@
+ 	return 0;
+ }
+ 
++// [Switch fork] Draw the bundled splash to the framebuffer and release it, WITHOUT
++// waiting for input. The last presented frame stays on screen until GL renders, so
++// calling this right before the (slow) engine init paints over the otherwise-grey
++// boot -- the same idea as the Ren'Py loader's boot splash.
++static void draw_boot_splash() {
++	NWindow *win = nwindowGetDefault();
++	Framebuffer fb;
++	framebufferCreate(&fb, win, FB_WIDTH, FB_HEIGHT, PIXEL_FORMAT_RGBA_8888, 1);
++	framebufferMakeLinear(&fb);
++
++	u32 stride;
++	u32 *framebuf = (u32 *)framebufferBegin(&fb, &stride);
++	memset(framebuf, 0, stride * FB_HEIGHT);
++
++	FILE *splash = fopen("romfs:/applet_splash.rgba.gz", "rb");
++	if (splash) {
++		fseek(splash, 0, SEEK_END);
++		size_t splash_size = ftell(splash);
++		u8 *compressed_splash = (u8 *)malloc(splash_size);
++		fseek(splash, 0, SEEK_SET);
++		fread(compressed_splash, 1, splash_size, splash);
++		fclose(splash);
++
++		struct z_stream_s stream;
++		memset(&stream, 0, sizeof(stream));
++		stream.next_in = compressed_splash;
++		stream.avail_in = splash_size;
++		stream.next_out = (u8 *)framebuf;
++		stream.avail_out = stride * FB_HEIGHT;
++		if (inflateInit2(&stream, 16 + MAX_WBITS) == Z_OK) {
++			inflate(&stream, 0);
++			inflateEnd(&stream);
++		}
++		free(compressed_splash);
++	}
++	framebufferEnd(&fb);
++	framebufferClose(&fb);
++}
++
+ int main(int argc, char *argv[]) {
+ 	socketInitializeDefault();
+ 	nxlinkStdio();
+@@ -101,6 +140,10 @@
+ 		return ret;
+ 	}
+ 
++	// [Switch fork] Boot splash during engine init (application mode). Bridges the
++	// grey gap before Godot's own boot splash / first GL frame appears.
++	draw_boot_splash();
++
+ 	// Clock policy: use the system defaults, exactly like a regular title.
+ 	// The loader (or the user) can opt into boost-profile clocks per game
+ 	// with --switch-clocks=boost. The clkrst sessions always open read-only

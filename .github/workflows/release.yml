@@ -1,0 +1,70 @@
+name: Build and release
+# Builds game_picker.nro.
+#
+#   git tag v1 && git push origin v1
+#
+# publishes it as a release. Pushes to main, and runs started by hand, only build it: the
+# file is on the run's page.
+#
+# The version is 1.0-b<100 + the number of runs of this workflow>, so it only goes up. The
+# picker compares it with its own to offer an update.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths-ignore: ["**.md"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:20260219
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.number.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: number
+        run: echo "version=1.0-b$((100 + GITHUB_RUN_NUMBER))" >> "$GITHUB_OUTPUT"
+      - name: Libraries
+        run: |
+          command -v python3 >/dev/null || { apt-get update; apt-get install -y --no-install-recommends python3; }
+          dkp-pacman -Sy --noconfirm || true
+          for p in switch-pkg-config switch-sdl2 switch-sdl2_image switch-sdl2_ttf switch-curl switch-zlib; do
+            dkp-pacman -S --needed --noconfirm "$p" || echo "::warning::could not install $p"
+          done
+      - name: Build
+        run: |
+          make -j"$(nproc)" APP_VERSION="${{ steps.number.outputs.version }}"
+          mkdir -p dist
+          cp game_picker.nro dist/
+          python3 tools/release_manifest.py --out dist/version.json "picker=dist/game_picker.nro@$GITHUB_SHA"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: game_picker
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    needs: build
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: game_picker
+          path: dist
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cat > notes.md <<NOTES
+          Copy game_picker.nro to \`sdmc:/switch/\` and start it. Press + to install the engines: Godot 3, Godot 4 and Ren'Py.
+
+          From then on the picker shows "+: Update(s) available" when there is a newer version of itself or of an engine.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" dist/game_picker.nro dist/version.json -R "$GITHUB_REPOSITORY" \
+            --verify-tag --latest --title "Game Picker ${{ needs.build.outputs.version }}" --notes-file notes.md

@@ -5,3 +5,21 @@ build/
 *.map
 *.lst
 *.d
+
+# local builds and logs
+/build_wsl/
+/build_number
+/dist/
+/switch_logs/
+/.tmp/
+__pycache__/
+
+# games and what's made from them (not ours to publish)
+*.pck
+*.apk
+/prebuilt_shaders/
+/patch_packs/
+
+# scratch
+/_to_delete/
+*.unused

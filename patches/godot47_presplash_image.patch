@@ -1,0 +1,228 @@
+--- a/platform/switch/gl_manager_switch.cpp
++++ b/platform/switch/gl_manager_switch.cpp
+@@ -10,8 +10,214 @@
+ #include "core/variant/variant.h"
+ 
+ #include <stdio.h>
++#include <string.h>
++#include <zlib.h>
+ #include "switch_wrapper.h"
+ 
++// [Switch fork] Boot pre-splash: draw the bundled splash image once, the instant the
++// GL context becomes current, so the shader compilation that follows isn't a black
++// screen. Best-effort and self-contained: GLES3 entry points are resolved via
++// eglGetProcAddress (Godot's glad loader hasn't run yet), and on ANY failure (missing
++// entry point, missing/short romfs image, shader link error) it falls back to a plain
++// coloured clear -- never a hard failure. GL objects are deleted afterwards so Godot's
++// renderer starts from a clean slate.
++static void switch_draw_presplash(EGLDisplay p_display, EGLSurface p_surface) {
++	const int W = 1280, H = 720; // applet_splash.rgba.gz is raw RGBA 1280x720
++
++	typedef void (*fn_ClearColor)(float, float, float, float);
++	typedef void (*fn_Clear)(unsigned int);
++	typedef void (*fn_Viewport)(int, int, int, int);
++	typedef unsigned int (*fn_CreateShader)(unsigned int);
++	typedef void (*fn_ShaderSource)(unsigned int, int, const char *const *, const int *);
++	typedef void (*fn_CompileShader)(unsigned int);
++	typedef unsigned int (*fn_CreateProgram)(void);
++	typedef void (*fn_AttachShader)(unsigned int, unsigned int);
++	typedef void (*fn_LinkProgram)(unsigned int);
++	typedef void (*fn_GetProgramiv)(unsigned int, unsigned int, int *);
++	typedef void (*fn_UseProgram)(unsigned int);
++	typedef void (*fn_GenVertexArrays)(int, unsigned int *);
++	typedef void (*fn_BindVertexArray)(unsigned int);
++	typedef void (*fn_GenBuffers)(int, unsigned int *);
++	typedef void (*fn_BindBuffer)(unsigned int, unsigned int);
++	typedef void (*fn_BufferData)(unsigned int, long, const void *, unsigned int);
++	typedef void (*fn_VertexAttribPointer)(unsigned int, int, unsigned int, unsigned char, int, const void *);
++	typedef void (*fn_EnableVertexAttribArray)(unsigned int);
++	typedef void (*fn_GenTextures)(int, unsigned int *);
++	typedef void (*fn_BindTexture)(unsigned int, unsigned int);
++	typedef void (*fn_ActiveTexture)(unsigned int);
++	typedef void (*fn_TexImage2D)(unsigned int, int, int, int, int, int, unsigned int, unsigned int, const void *);
++	typedef void (*fn_TexParameteri)(unsigned int, unsigned int, int);
++	typedef int (*fn_GetUniformLocation)(unsigned int, const char *);
++	typedef void (*fn_Uniform1i)(int, int);
++	typedef void (*fn_DrawArrays)(unsigned int, int, int);
++	typedef void (*fn_DeleteProgram)(unsigned int);
++	typedef void (*fn_DeleteShader)(unsigned int);
++	typedef void (*fn_DeleteBuffers)(int, const unsigned int *);
++	typedef void (*fn_DeleteVertexArrays)(int, const unsigned int *);
++	typedef void (*fn_DeleteTextures)(int, const unsigned int *);
++
++	fn_ClearColor p_ClearColor = (fn_ClearColor)eglGetProcAddress("glClearColor");
++	fn_Clear p_Clear = (fn_Clear)eglGetProcAddress("glClear");
++	fn_Viewport p_Viewport = (fn_Viewport)eglGetProcAddress("glViewport");
++	fn_CreateShader p_CreateShader = (fn_CreateShader)eglGetProcAddress("glCreateShader");
++	fn_ShaderSource p_ShaderSource = (fn_ShaderSource)eglGetProcAddress("glShaderSource");
++	fn_CompileShader p_CompileShader = (fn_CompileShader)eglGetProcAddress("glCompileShader");
++	fn_CreateProgram p_CreateProgram = (fn_CreateProgram)eglGetProcAddress("glCreateProgram");
++	fn_AttachShader p_AttachShader = (fn_AttachShader)eglGetProcAddress("glAttachShader");
++	fn_LinkProgram p_LinkProgram = (fn_LinkProgram)eglGetProcAddress("glLinkProgram");
++	fn_GetProgramiv p_GetProgramiv = (fn_GetProgramiv)eglGetProcAddress("glGetProgramiv");
++	fn_UseProgram p_UseProgram = (fn_UseProgram)eglGetProcAddress("glUseProgram");
++	fn_GenVertexArrays p_GenVertexArrays = (fn_GenVertexArrays)eglGetProcAddress("glGenVertexArrays");
++	fn_BindVertexArray p_BindVertexArray = (fn_BindVertexArray)eglGetProcAddress("glBindVertexArray");
++	fn_GenBuffers p_GenBuffers = (fn_GenBuffers)eglGetProcAddress("glGenBuffers");
++	fn_BindBuffer p_BindBuffer = (fn_BindBuffer)eglGetProcAddress("glBindBuffer");
++	fn_BufferData p_BufferData = (fn_BufferData)eglGetProcAddress("glBufferData");
++	fn_VertexAttribPointer p_VertexAttribPointer = (fn_VertexAttribPointer)eglGetProcAddress("glVertexAttribPointer");
++	fn_EnableVertexAttribArray p_EnableVertexAttribArray = (fn_EnableVertexAttribArray)eglGetProcAddress("glEnableVertexAttribArray");
++	fn_GenTextures p_GenTextures = (fn_GenTextures)eglGetProcAddress("glGenTextures");
++	fn_BindTexture p_BindTexture = (fn_BindTexture)eglGetProcAddress("glBindTexture");
++	fn_ActiveTexture p_ActiveTexture = (fn_ActiveTexture)eglGetProcAddress("glActiveTexture");
++	fn_TexImage2D p_TexImage2D = (fn_TexImage2D)eglGetProcAddress("glTexImage2D");
++	fn_TexParameteri p_TexParameteri = (fn_TexParameteri)eglGetProcAddress("glTexParameteri");
++	fn_GetUniformLocation p_GetUniformLocation = (fn_GetUniformLocation)eglGetProcAddress("glGetUniformLocation");
++	fn_Uniform1i p_Uniform1i = (fn_Uniform1i)eglGetProcAddress("glUniform1i");
++	fn_DrawArrays p_DrawArrays = (fn_DrawArrays)eglGetProcAddress("glDrawArrays");
++	fn_DeleteProgram p_DeleteProgram = (fn_DeleteProgram)eglGetProcAddress("glDeleteProgram");
++	fn_DeleteShader p_DeleteShader = (fn_DeleteShader)eglGetProcAddress("glDeleteShader");
++	fn_DeleteBuffers p_DeleteBuffers = (fn_DeleteBuffers)eglGetProcAddress("glDeleteBuffers");
++	fn_DeleteVertexArrays p_DeleteVertexArrays = (fn_DeleteVertexArrays)eglGetProcAddress("glDeleteVertexArrays");
++	fn_DeleteTextures p_DeleteTextures = (fn_DeleteTextures)eglGetProcAddress("glDeleteTextures");
++
++	if (!p_ClearColor || !p_Clear) {
++		return; // no usable GL entry points; leave the screen as-is
++	}
++	p_ClearColor(0.08f, 0.09f, 0.11f, 1.0f);
++	p_Clear(0x00004000u); // GL_COLOR_BUFFER_BIT
++
++	// Load + inflate the splash image (raw RGBA, gzip).
++	unsigned char *rgba = nullptr;
++	FILE *fp = fopen("romfs:/applet_splash.rgba.gz", "rb");
++	if (fp) {
++		fseek(fp, 0, SEEK_END);
++		long csz = ftell(fp);
++		fseek(fp, 0, SEEK_SET);
++		unsigned char *cbuf = (csz > 0) ? (unsigned char *)malloc((size_t)csz) : nullptr;
++		if (cbuf && fread(cbuf, 1, (size_t)csz, fp) == (size_t)csz) {
++			rgba = (unsigned char *)malloc((size_t)W * H * 4);
++			if (rgba) {
++				z_stream zs;
++				memset(&zs, 0, sizeof(zs));
++				zs.next_in = cbuf;
++				zs.avail_in = (unsigned int)csz;
++				zs.next_out = rgba;
++				zs.avail_out = (unsigned int)(W * H * 4);
++				int ok = 0;
++				if (inflateInit2(&zs, 16 + MAX_WBITS) == Z_OK) {
++					int r = inflate(&zs, Z_FINISH);
++					ok = (r == Z_STREAM_END || r == Z_OK);
++					inflateEnd(&zs);
++				}
++				if (!ok) { free(rgba); rgba = nullptr; }
++			}
++		}
++		free(cbuf);
++		fclose(fp);
++	}
++
++	int have_all = p_Viewport && p_CreateShader && p_ShaderSource && p_CompileShader &&
++			p_CreateProgram && p_AttachShader && p_LinkProgram && p_GetProgramiv && p_UseProgram &&
++			p_GenVertexArrays && p_BindVertexArray && p_GenBuffers && p_BindBuffer && p_BufferData &&
++			p_VertexAttribPointer && p_EnableVertexAttribArray && p_GenTextures && p_BindTexture &&
++			p_ActiveTexture && p_TexImage2D && p_TexParameteri && p_GetUniformLocation && p_Uniform1i &&
++			p_DrawArrays && p_DeleteProgram && p_DeleteShader && p_DeleteBuffers && p_DeleteVertexArrays &&
++			p_DeleteTextures;
++
++	if (rgba && have_all) {
++		int sw = W, sh = H;
++		eglQuerySurface(p_display, p_surface, EGL_WIDTH, &sw);
++		eglQuerySurface(p_display, p_surface, EGL_HEIGHT, &sh);
++		p_Viewport(0, 0, sw, sh);
++
++		const char *vs_src =
++			"#version 300 es\n"
++			"layout(location=0) in vec2 a_pos;\n"
++			"layout(location=1) in vec2 a_uv;\n"
++			"out vec2 v_uv;\n"
++			"void main(){ v_uv=a_uv; gl_Position=vec4(a_pos,0.0,1.0); }\n";
++		const char *fs_src =
++			"#version 300 es\n"
++			"precision mediump float;\n"
++			"in vec2 v_uv;\n"
++			"uniform sampler2D u_tex;\n"
++			"out vec4 o_col;\n"
++			"void main(){ o_col=texture(u_tex,v_uv); }\n";
++
++		unsigned int vs = p_CreateShader(0x8B31u); // GL_VERTEX_SHADER
++		p_ShaderSource(vs, 1, &vs_src, nullptr);
++		p_CompileShader(vs);
++		unsigned int fs = p_CreateShader(0x8B30u); // GL_FRAGMENT_SHADER
++		p_ShaderSource(fs, 1, &fs_src, nullptr);
++		p_CompileShader(fs);
++		unsigned int prog = p_CreateProgram();
++		p_AttachShader(prog, vs);
++		p_AttachShader(prog, fs);
++		p_LinkProgram(prog);
++		int linked = 0;
++		p_GetProgramiv(prog, 0x8B82u, &linked); // GL_LINK_STATUS
++		if (linked) {
++			// pos.xy, uv.xy per vertex; triangle strip; v flipped so row 0 is top.
++			const float quad[] = {
++				-1.0f, 1.0f, 0.0f, 0.0f,
++				1.0f, 1.0f, 1.0f, 0.0f,
++				-1.0f, -1.0f, 0.0f, 1.0f,
++				1.0f, -1.0f, 1.0f, 1.0f
++			};
++			unsigned int vao = 0, vbo = 0, tex = 0;
++			p_GenVertexArrays(1, &vao);
++			p_BindVertexArray(vao);
++			p_GenBuffers(1, &vbo);
++			p_BindBuffer(0x8892u, vbo); // GL_ARRAY_BUFFER
++			p_BufferData(0x8892u, (long)sizeof(quad), quad, 0x88E4u); // GL_STATIC_DRAW
++			p_VertexAttribPointer(0, 2, 0x1406u, 0, 4 * (int)sizeof(float), (const void *)0); // GL_FLOAT
++			p_EnableVertexAttribArray(0);
++			p_VertexAttribPointer(1, 2, 0x1406u, 0, 4 * (int)sizeof(float), (const void *)(2 * sizeof(float)));
++			p_EnableVertexAttribArray(1);
++
++			p_GenTextures(1, &tex);
++			p_ActiveTexture(0x84C0u); // GL_TEXTURE0
++			p_BindTexture(0x0DE1u, tex); // GL_TEXTURE_2D
++			p_TexImage2D(0x0DE1u, 0, 0x1908, W, H, 0, 0x1908u, 0x1401u, rgba); // GL_RGBA / GL_UNSIGNED_BYTE
++			p_TexParameteri(0x0DE1u, 0x2801u, 0x2601); // MIN_FILTER = LINEAR
++			p_TexParameteri(0x0DE1u, 0x2800u, 0x2601); // MAG_FILTER = LINEAR
++			p_TexParameteri(0x0DE1u, 0x2802u, 0x812F); // WRAP_S = CLAMP_TO_EDGE
++			p_TexParameteri(0x0DE1u, 0x2803u, 0x812F); // WRAP_T = CLAMP_TO_EDGE
++
++			p_UseProgram(prog);
++			int loc = p_GetUniformLocation(prog, "u_tex");
++			if (loc >= 0) {
++				p_Uniform1i(loc, 0);
++			}
++			p_Clear(0x00004000u);
++			p_DrawArrays(0x0005u, 0, 4); // GL_TRIANGLE_STRIP
++
++			// Restore a clean state and free our objects.
++			p_BindVertexArray(0);
++			p_UseProgram(0);
++			p_BindBuffer(0x8892u, 0);
++			p_BindTexture(0x0DE1u, 0);
++			p_DeleteTextures(1, &tex);
++			p_DeleteBuffers(1, &vbo);
++			p_DeleteVertexArrays(1, &vao);
++			p_DeleteProgram(prog);
++		}
++		p_DeleteShader(vs);
++		p_DeleteShader(fs);
++	}
++
++	eglSwapBuffers(p_display, p_surface);
++	free(rgba);
++}
++
+ Error GLManagerSwitch::initialize() {
+ 	display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+ 	if (display == EGL_NO_DISPLAY) {
+@@ -75,6 +281,10 @@
+ 	}
+ 
+ 	print_verbose("Switch EGL: GLES3 context ready.");
++
++	// Paint the boot pre-splash before the shader-compile stall (see helper above).
++	switch_draw_presplash(display, surface);
++
+ 	return OK;
+ }
+ 

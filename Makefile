@@ -21,7 +21,8 @@ ROMFS		:=	romfs
 
 APP_TITLE	:=	Game Picker
 APP_AUTHOR	:=	It's Rhew!
-APP_VERSION	:=	1.0.0
+# 1.0.<build>: build_number goes up by one on every build (the $(BUILD) rule)
+APP_VERSION	:=	1.0.$(strip $(shell cat $(TOPDIR)/build_number 2>/dev/null || echo 0))
 
 # Optional: place logo.jpg in the project root for the homebrew icon
 ifneq (,$(wildcard $(TOPDIR)/logo.jpg))
@@ -33,7 +34,7 @@ endif
 #---------------------------------------------------------------------------------
 ARCH	:=	-march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 
-CFLAGS	:=	`$(PREFIX)pkg-config --cflags sdl2 SDL2_image SDL2_ttf` -Wall -g -ffunction-sections \
+CFLAGS	:=	`$(PREFIX)pkg-config --cflags sdl2 SDL2_image SDL2_ttf libcurl` -Wall -g -ffunction-sections \
 			$(ARCH) $(DEFINES)
 
 ifeq ($(DEBUG),1)
@@ -49,7 +50,7 @@ CXXFLAGS	:= $(CFLAGS) -fno-rtti -fno-exceptions
 ASFLAGS	:=	-g $(ARCH)
 LDFLAGS	=	-specs=$(DEVKITPRO)/libnx/switch.specs -g $(ARCH) -Wl,-Map,$(notdir $*.map)
 
-LIBS	:=	`$(PREFIX)pkg-config --libs sdl2 SDL2_image SDL2_ttf` \
+LIBS	:=	`$(PREFIX)pkg-config --libs libcurl sdl2 SDL2_image SDL2_ttf` \
 			-lnx
 
 #---------------------------------------------------------------------------------
@@ -156,6 +157,7 @@ debug:
 
 $(BUILD):
 	@[ -d $@ ] || mkdir -p $@
+	@n=$$(cat build_number 2>/dev/null || echo 0); echo $$((n + 1)) > build_number; echo "version 1.0.$$((n + 1))"
 	@$(MAKE) --no-print-directory -C $(BUILD) -f $(CURDIR)/Makefile
 
 #---------------------------------------------------------------------------------
@@ -196,6 +198,10 @@ $(OUTPUT).nsp	:	$(OUTPUT).nso $(OUTPUT).npdm
 $(OUTPUT).nso	:	$(OUTPUT).elf
 
 endif
+
+# the version (from build_number) is baked into main.o and the .nacp
+# (below "all", which has to stay the first target here)
+main.o $(OUTPUT).nacp	:	$(TOPDIR)/build_number
 
 $(OUTPUT).elf	:	$(OFILES)
 

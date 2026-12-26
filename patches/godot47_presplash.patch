@@ -1,0 +1,27 @@
+--- a/platform/switch/gl_manager_switch.cpp
++++ b/platform/switch/gl_manager_switch.cpp
+@@ -75,6 +75,24 @@
+ 	}
+ 
+ 	print_verbose("Switch EGL: GLES3 context ready.");
++
++	// [Switch fork] Pre-splash. The shader compilation that follows (before Godot can
++	// draw its own boot splash) leaves the screen black for seconds. Paint a single
++	// frame right here -- the instant the context is current -- so there is immediate
++	// visible feedback that the engine is loading. We resolve the GLES entry points via
++	// eglGetProcAddress because Godot's glad loader has not run yet at this point.
++	{
++		typedef void (*PFN_glClearColor)(float, float, float, float);
++		typedef void (*PFN_glClear)(unsigned int);
++		PFN_glClearColor gl_clear_color = (PFN_glClearColor)eglGetProcAddress("glClearColor");
++		PFN_glClear gl_clear = (PFN_glClear)eglGetProcAddress("glClear");
++		if (gl_clear_color && gl_clear) {
++			gl_clear_color(0.08f, 0.09f, 0.11f, 1.0f); // dark slate to match the picker
++			gl_clear(0x00004000u); // GL_COLOR_BUFFER_BIT
++			eglSwapBuffers(display, surface);
++		}
++	}
++
+ 	return OK;
+ }
+ 

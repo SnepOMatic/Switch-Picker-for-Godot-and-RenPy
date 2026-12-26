@@ -38,6 +38,7 @@ PKGS="
   switch-libpng switch-libjpeg-turbo switch-libwebp switch-ffmpeg
   switch-bulletphysics switch-libtheora switch-libpcre2 switch-opusfile
   switch-mbedtls switch-libvpx switch-miniupnpc switch-libzstd switch-wslay
+  switch-curl
 "
 for p in $PKGS; do
     dkp-pacman -S --needed --noconfirm "$p" || echo "[provision] WARN: could not install $p"
