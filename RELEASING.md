@@ -4,7 +4,7 @@ Three repositories publish what the picker installs, each with GitHub Actions:
 
 | Repository | Files | Tag | Workflow |
 | --- | --- | --- | --- |
-| [godot](https://github.com/SnepOMatic/godot) | `godot4_loader.nro`, `godot3_loader.nro`, `dotnet.zip` | `*-switch` | `switch_release.yml` |
+| [godot](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch) | `godot4_loader.nro`, `godot3_loader.nro`, `dotnet.zip` | `*-switch` | `switch_release.yml` |
 | [RenPy-Switch](https://github.com/SnepOMatic/RenPy-Switch) | `renpy_loader.nro` | `*-switch` | `switch_release.yml` |
 | [Switch-Picker-for-Godot-and-RenPy](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy) (this one) | `game_picker.nro` | `v*` | `release.yml` |
 

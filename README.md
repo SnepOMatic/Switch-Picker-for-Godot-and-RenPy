@@ -45,7 +45,7 @@ Copy them to `sdmc:/switch/engines/`:
 
 | File | From |
 | --- | --- |
-| `godot3_loader.nro`, `godot4_loader.nro` | [SnepOMatic/godot](https://github.com/SnepOMatic/godot/releases/latest) |
+| `godot3_loader.nro`, `godot4_loader.nro` | [SnepOMatic/Godot-for-Nintendo-Switch](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch/releases/latest) |
 | `renpy_loader.nro` | [SnepOMatic/RenPy-Switch](https://github.com/SnepOMatic/RenPy-Switch/releases/latest) |
 
 </details>
@@ -62,6 +62,10 @@ folder, and a Godot `.zip` or Windows/Linux executable is turned into a `.pck` o
 
 **C# games** (Godot 3 and 4) also need the .NET class library: install ".NET (C# games)" in Settings
 (<kbd>+</kbd>). It is built by [mono-nx](https://github.com/exelix11/mono-nx) and goes to `sdmc:/switch/godot4/dotnet/`.
+
+**Mods and patches** (Godot 4): put a patch pack next to the game with `.patch` added to its name, such as
+`MyGame.pck.patch`. Its files are used instead of the game's, and the game's own file isn't changed. Delete the
+patch to undo it. The easiest way to make one is Godot's own patch export. The log says whether it was loaded.
 
 Not every game will run. Games that rely on Windows or Android plugins, for example, may not work.
 
@@ -158,7 +162,7 @@ comments describe. Releases are built by GitHub Actions: see [RELEASING.md](RELE
 
 ## Related projects
 
-- [SnepOMatic/godot](https://github.com/SnepOMatic/godot): Godot 3 and 4 for the Switch
+- [SnepOMatic/Godot-for-Nintendo-Switch](https://github.com/SnepOMatic/Godot-for-Nintendo-Switch): Godot 3 and 4 for the Switch
 - [SnepOMatic/RenPy-Switch](https://github.com/SnepOMatic/RenPy-Switch): Ren'Py for the Switch
 - [SnepOMatic/SDL3-Switch](https://github.com/SnepOMatic/SDL3-Switch): SDL3 for the Switch
 

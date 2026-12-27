@@ -28,7 +28,7 @@ enum { UPD_GODOT4 = 0, UPD_GODOT3, UPD_RENPY, UPD_DOTNET, UPD_PICKER, UPD_COUNT 
 #define UPD_DOTNET_DIR "sdmc:/switch/godot4/dotnet/"
 enum { UPD_REPO_GODOT = 0, UPD_REPO_RENPY, UPD_REPO_PICKER, UPD_REPOS };
 static const char *const upd_repo_url[UPD_REPOS] = {
-    GH_RELEASE("godot"), GH_RELEASE("RenPy-Switch"), GH_RELEASE("Switch-Picker-for-Godot-and-RenPy") };
+    GH_RELEASE("Godot-for-Nintendo-Switch"), GH_RELEASE("RenPy-Switch"), GH_RELEASE("Switch-Picker-for-Godot-and-RenPy") };
 
 typedef struct {
     const char *id, *name, *def_path;
