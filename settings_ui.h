@@ -12,7 +12,7 @@ static int set_engine_button(int i, char *btn, size_t bsz, char *info, size_t is
     SDL_UnlockMutex(g_upd.lock);
 
     if (!it.installed[0]) snprintf(info, isz, "Not installed");
-    else if (!strcmp(it.installed, "?")) snprintf(info, isz, "Unknown version");
+    else if (!strcmp(it.installed, "?")) snprintf(info, isz, i == UPD_DOTNET ? "Copied by hand" : "Unknown version");
     else if (!it.installed_build) snprintf(info, isz, "%s (built on a PC)", it.installed);
     else snprintf(info, isz, "%s", it.installed);
 
@@ -25,8 +25,8 @@ static int set_engine_button(int i, char *btn, size_t bsz, char *info, size_t is
         if (!it.installed[0]) snprintf(info + l, isz - l, "  -  %s, %.0f MB", it.avail, it.size / 1048576.0);
         else if (it.installed_build != it.avail_build) snprintf(info + l, isz - l, "  ->  %s, %.0f MB", it.avail, it.size / 1048576.0);
         if (!it.installed[0]) snprintf(btn, bsz, "Install");
-        else if (!it.installed_build) snprintf(btn, bsz, "Replace");
-        else if (it.avail_build > it.installed_build) snprintf(btn, bsz, "Update");
+        /* Also for a build made on a PC, whose age isn't known. */
+        else if (!it.installed_build || it.avail_build > it.installed_build) snprintf(btn, bsz, "Update");
         else { snprintf(btn, bsz, "Up to date"); return 0; }
         return !busy;
     }

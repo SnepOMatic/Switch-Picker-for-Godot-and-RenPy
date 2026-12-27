@@ -84,7 +84,7 @@ Not every game will run. Games that rely on Windows or Android plugins, for exam
 Press <kbd>+</kbd> on either tab.
 
 - **Engines:** install or update Godot 3, Godot 4, Ren'Py and the picker. When there is something new,
-  **+: Update(s) available** shows in the top right. An engine you built yourself shows *Replace* and is never
+  **+: Update(s) available** shows in the top right. An engine you built yourself also shows *Update*, but is never
   reported as out of date.
 - **3D renderer:** deko3d (default) or OpenGL, for all Godot games.
 - **Order of the games:** choose from *Engine*, *A-Z* and *Z-A*. The first one you choose counts first, so
