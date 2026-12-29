@@ -1778,15 +1778,21 @@ int main(int argc, char* argv[]) {
                     }
                 }
             }
-            /* Holding L at launch forces OpenGL (set by game_picker_run). */
-            const char *force_gl_env = getenv("GODOT_SWITCH_FORCE_GL");
-            int force_gl = force_gl_env && atoi(force_gl_env) != 0;
+            /* From the game's settings, or the other one with L held (set by game_picker_run). */
+            const char *renderer = getenv("GODOT_SWITCH_RENDERER");
+            const int force_gl = renderer && !strcmp(renderer, "opengl");
+            const int vulkan = is_g4 && renderer && !strcmp(renderer, "vulkan");
 
             /* Per-game "Compile shaders" setting (Game settings screen). */
             const char *shaders_env = getenv("GODOT_SWITCH_SHADERS");
             const char *shaders_arg = (shaders_env && !strcmp(shaders_env, "upfront")) ? " --switch-shaders=upfront" : "";
 
-            if (is_g4 && have_dksh && !force_gl) {
+            if (vulkan) {
+                /* No baked shaders: those are deko3d's. */
+                snprintf(arg, sizeof arg,
+                         "%s \"%s\" --main-pack \"%s\" --rendering-driver vulkan --rendering-method mobile",
+                         nro, nro, pck ? pck : "");
+            } else if (is_g4 && have_dksh && !force_gl) {
                 /* Default: deko3d with the baked shaders. */
                 snprintf(arg, sizeof arg,
                          "%s \"%s\" --main-pack \"%s\" --rendering-driver deko3d --rendering-method mobile --switch-dksh \"%s\"%s",
@@ -2087,10 +2093,14 @@ static void km_step_key(char *k, int delta) {
     snprintf(k, KM_KEYLEN, "%s", km_keys[i]);
 }
 
+#include "picker_config.h" /* settings for all games, order of the grid */
+
 /* "<game file>.settings": launch options the picker passes to the engine. */
 typedef struct {
+    int renderer;          /* RENDERER_*: which renderer (and so which engine file) runs the game */
     int shaders_upfront;   /* Godot 4 deko3d: compile every material shader variant at once */
     int render_scale;      /* Godot 4: 3D render scale in percent (100 = full resolution) */
+    int large_ui;          /* Godot 4: report a big screen, so games don't use a phone-sized interface (--switch-dpi=96) */
     int aa_off;            /* Godot 4: anti-aliasing (MSAA + FXAA/SMAA) forced off */
     int glow_off;          /* Godot 4: environment glow forced off */
     int hard_shadows;      /* Godot 4: soft-shadow filtering off (hard shadows) */
@@ -2101,6 +2111,21 @@ typedef struct {
     char extra[256];       /* "extra = ...": hand-written engine arguments, appended at launch */
     char icon[256];        /* "icon = <path in pack>": grid icon chosen in Game settings ("" = automatic) */
 } game_settings;
+
+/* Vulkan: Godot 4 only, if its engine has it. */
+static int renderer_available(const game_entry *g, int r) {
+    if (r == RENDERER_VULKAN) return g->godot_major >= 4 && godot4_has_vulkan();
+    return r >= 0 && r < RENDERER_COUNT;
+}
+
+/* What a game starts with. L held: OpenGL instead, or deko3d if it would be OpenGL. */
+static int renderer_for_launch(const game_entry *g, int setting, int l_held) {
+    int r = renderer_available(g, setting) ? setting : RENDERER_DEFAULT;
+    if (r == RENDERER_DEFAULT) r = g_cfg.renderer;
+    if (!renderer_available(g, r)) r = RENDERER_DEKO3D;   /* e.g. Vulkan for all games, but this one is Godot 3 */
+    if (l_held) r = r == RENDERER_OPENGL ? RENDERER_DEKO3D : RENDERER_OPENGL;
+    return r;
+}
 
 /* "3D render scale" choices (percent). */
 static const int render_scales[] = { 100, 90, 75, 66, 50 };
@@ -2139,11 +2164,16 @@ static void settings_load(const game_entry *g, game_settings *s) {
         if (!eq) continue;
         *eq = 0;
         char *name = km_trim(line), *value = km_trim(eq + 1);
-        if (!strcasecmp(name, "shaders")) s->shaders_upfront = !strcasecmp(value, "upfront");
+        if (!strcasecmp(name, "renderer")) {
+            for (int i = 0; i < RENDERER_COUNT; i++)
+                if (!strcasecmp(value, renderer_names[i])) s->renderer = i;
+        }
+        else if (!strcasecmp(name, "shaders")) s->shaders_upfront = !strcasecmp(value, "upfront");
         else if (!strcasecmp(name, "render_scale")) {
             int v = atoi(value);
             s->render_scale = (v >= 25 && v <= 100) ? v : 100;
         }
+        else if (!strcasecmp(name, "interface")) s->large_ui = !strcasecmp(value, "large");
         else if (!strcasecmp(name, "antialiasing")) s->aa_off = !strcasecmp(value, "off");
         else if (!strcasecmp(name, "glow")) s->glow_off = !strcasecmp(value, "off");
         else if (!strcasecmp(name, "shadows")) s->hard_shadows = !strcasecmp(value, "hard");
@@ -2163,7 +2193,7 @@ static void settings_load(const game_entry *g, game_settings *s) {
 static void settings_save(const game_entry *g, const game_settings *s) {
     char path[700];
     settings_path_for(g, path, sizeof path);
-    if (!s->shaders_upfront && s->render_scale == 100 && !s->aa_off && !s->glow_off && !s->hard_shadows && !s->boost && !s->buttons_positional && !s->physics_30 && !s->sharpen && !s->extra[0] && !s->icon[0]) {   /* All defaults: no file. */
+    if (s->renderer == RENDERER_DEFAULT && !s->shaders_upfront && s->render_scale == 100 && !s->large_ui && !s->aa_off && !s->glow_off && !s->hard_shadows && !s->boost && !s->buttons_positional && !s->physics_30 && !s->sharpen && !s->extra[0] && !s->icon[0]) {   /* All defaults: no file. */
         remove(path);
         return;
     }
@@ -2173,10 +2203,14 @@ static void settings_save(const game_entry *g, const game_settings *s) {
         return;
     }
     fprintf(f, "# Per-game launch settings (written by engine-picker).\n");
+    fprintf(f, "# renderer = default | vulkan | deko3d | opengl   (vulkan: Godot 4 only)\n");
+    fprintf(f, "renderer = %s\n", renderer_names[s->renderer]);
     fprintf(f, "# shaders = lazy | upfront   (Godot 4 deko3d: compile material shaders on first use, or all at once)\n");
     fprintf(f, "shaders = %s\n", s->shaders_upfront ? "upfront" : "lazy");
     fprintf(f, "# render_scale = 100 | 90 | 75 | 66 | 50   (Godot 4: 3D render scale in percent; UI stays sharp)\n");
     fprintf(f, "render_scale = %d\n", s->render_scale);
+    fprintf(f, "# interface = automatic | large   (Godot 4: large = the layout for big screens; smaller text)\n");
+    fprintf(f, "interface = %s\n", s->large_ui ? "large" : "automatic");
     fprintf(f, "# sharpen = off | low | medium | high   (Godot 4: FSR 1 image sharpening, like Ounce2NX's)\n");
     fprintf(f, "sharpen = %s\n", sharpen_names[s->sharpen]);
     fprintf(f, "# antialiasing / glow = default | off;  shadows = default | hard   (Godot 4 quality overrides)\n");
@@ -2196,23 +2230,25 @@ static void settings_save(const game_entry *g, const game_settings *s) {
     printf("[picker] saved %s\n", path);
 }
 
-/* Rows: performance mode, the Godot 4 graphics options, mapping on/off, joypad too, preset, then one per input. */
+/* Rows: performance mode, the renderer, the Godot 4 graphics options, mapping on/off, joypad too, preset, then one per input. */
 #include "keymap_detect.h"   /* suggestions from the game's own input map */
 
 #define KM_ROW_PERF 0
-#define KM_ROW_BUTTONS 1
-#define KM_ROW_SHADERS 2
-#define KM_ROW_SCALE 3
-#define KM_ROW_SHARPEN 4
-#define KM_ROW_AA 5
-#define KM_ROW_GLOW 6
-#define KM_ROW_SHADOWS 7
-#define KM_ROW_PHYSICS 8
-#define KM_ROW_ICON 9
-#define KM_ROW_ENABLED 10
-#define KM_ROW_JOYPAD 11
-#define KM_ROW_PRESET 12
-#define KM_ROW_FIRST_INPUT 13
+#define KM_ROW_RENDERER 1
+#define KM_ROW_BUTTONS 2
+#define KM_ROW_SHADERS 3
+#define KM_ROW_SCALE 4
+#define KM_ROW_INTERFACE 5
+#define KM_ROW_SHARPEN 6
+#define KM_ROW_AA 7
+#define KM_ROW_GLOW 8
+#define KM_ROW_SHADOWS 9
+#define KM_ROW_PHYSICS 10
+#define KM_ROW_ICON 11
+#define KM_ROW_ENABLED 12
+#define KM_ROW_JOYPAD 13
+#define KM_ROW_PRESET 14
+#define KM_ROW_FIRST_INPUT 15
 #define KM_ROWS (KM_ROW_FIRST_INPUT + KM_INPUTS)
 
 /* Returns 1 if a changed grid icon choice was saved (caller reloads the tile). */
@@ -2309,9 +2345,14 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
                     int d = (b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) ? -1 : (b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) ? 1
                           : (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) ? -10 : 10;
                     if (sel == KM_ROW_PERF) gs.boost = !gs.boost;
+                    else if (sel == KM_ROW_RENDERER) {
+                        int step = d > 0 ? 1 : RENDERER_COUNT - 1;
+                        do gs.renderer = (gs.renderer + step) % RENDERER_COUNT; while (!renderer_available(g, gs.renderer));
+                    }
                     else if (sel == KM_ROW_BUTTONS) gs.buttons_positional = !gs.buttons_positional;
                     else if (sel == KM_ROW_SHADERS) { if (is_g4) gs.shaders_upfront = !gs.shaders_upfront; }
                     else if (sel == KM_ROW_SCALE) { if (is_g4) render_scale_step(&gs.render_scale, d > 0 ? 1 : -1); }
+                    else if (sel == KM_ROW_INTERFACE) { if (is_g4) gs.large_ui = !gs.large_ui; }
                     else if (sel == KM_ROW_SHARPEN) { if (is_g4) gs.sharpen = (gs.sharpen + (d > 0 ? 1 : SHARPEN_LEVELS - 1)) % SHARPEN_LEVELS; }
                     else if (sel == KM_ROW_AA) { if (is_g4) gs.aa_off = !gs.aa_off; }
                     else if (sel == KM_ROW_GLOW) { if (is_g4) gs.glow_off = !gs.glow_off; }
@@ -2331,9 +2372,14 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
                 }
                 case SDL_CONTROLLER_BUTTON_B:    /* A: toggle / apply preset / next key */
                     if (sel == KM_ROW_PERF) gs.boost = !gs.boost;
+                    else if (sel == KM_ROW_RENDERER) {
+                        int step = 1;
+                        do gs.renderer = (gs.renderer + step) % RENDERER_COUNT; while (!renderer_available(g, gs.renderer));
+                    }
                     else if (sel == KM_ROW_BUTTONS) gs.buttons_positional = !gs.buttons_positional;
                     else if (sel == KM_ROW_SHADERS) { if (is_g4) gs.shaders_upfront = !gs.shaders_upfront; }
                     else if (sel == KM_ROW_SCALE) { if (is_g4) render_scale_step(&gs.render_scale, 1); }
+                    else if (sel == KM_ROW_INTERFACE) { if (is_g4) gs.large_ui = !gs.large_ui; }
                     else if (sel == KM_ROW_SHARPEN) { if (is_g4) gs.sharpen = (gs.sharpen + 1) % SHARPEN_LEVELS; }
                     else if (sel == KM_ROW_AA) { if (is_g4) gs.aa_off = !gs.aa_off; }
                     else if (sel == KM_ROW_GLOW) { if (is_g4) gs.glow_off = !gs.glow_off; }
@@ -2401,6 +2447,17 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
                 value = gs.boost ? "Boost" : "Normal";
                 snprintf(acts, sizeof acts, "%s", gs.boost ? "faster; more battery and heat" : "");
             }
+            else if (r == KM_ROW_RENDERER) {
+                const int vk = gs.renderer == RENDERER_VULKAN;
+                label = "Renderer";
+                if (gs.renderer == RENDERER_DEFAULT)
+                    snprintf(vbuf, sizeof vbuf, "< Default: %s >", renderer_labels[renderer_for_launch(g, RENDERER_DEFAULT, 0)]);
+                else
+                    snprintf(vbuf, sizeof vbuf, "< %s >", renderer_labels[gs.renderer]);
+                value = vbuf;
+                snprintf(acts, sizeof acts, "%s", vk && !renderer_available(g, gs.renderer) ? "not available: default is used"
+                         : vk ? "often faster; uses more memory" : "");
+            }
             else if (r == KM_ROW_BUTTONS) {
                 label = "Face buttons";
                 value = gs.buttons_positional ? "By position" : "By label";
@@ -2416,6 +2473,11 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
                 if (!is_g4) value = "100% (Godot 3)";
                 else { snprintf(vbuf, sizeof vbuf, "< %d%% >", gs.render_scale); value = vbuf; }
                 snprintf(acts, sizeof acts, "%s", !is_g4 ? "" : gs.render_scale < 100 ? "faster, softer 3D; UI stays sharp" : "full resolution");
+            }
+            else if (r == KM_ROW_INTERFACE) {
+                label = "Interface size";
+                value = !is_g4 ? "Automatic (Godot 3)" : gs.large_ui ? "Large screen" : "Automatic";
+                snprintf(acts, sizeof acts, "%s", !is_g4 ? "" : gs.large_ui ? "smaller text; try if menus don't fit" : "");
             }
             else if (r == KM_ROW_SHARPEN) {
                 label = "Sharpening";
@@ -2522,7 +2584,6 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
 
 #include "itch_browse.h"   /* "Browse itch.io" tab */
 #include "parental_lock.h" /* PIN locks: that tab, and the hidden library */
-#include "picker_config.h" /* settings for all games, order of the grid */
 #include "updater.h"       /* engine and picker updates from GitHub */
 #include "settings_ui.h"   /* '+' */
 #include "delete_game.h"   /* hold A */
@@ -3052,6 +3113,21 @@ int game_picker_run(void) {
             }
         }
 
+        /* What A does while L is held (settings read once per press and game). */
+        const char *l_hint = "A: Launch (OpenGL)   B: Exit";
+        static char hint_path[sizeof games[0].path];
+        static int hint_setting;
+        if (!picker_l_held()) hint_path[0] = 0;
+        else if (tab != 1 && sel >= 0 && sel < count && strcmp(games[sel].engine, "godot") == 0) {
+            if (strcmp(hint_path, games[sel].path) != 0) {
+                game_settings hs;
+                settings_load(&games[sel], &hs);
+                hint_setting = hs.renderer;
+                snprintf(hint_path, sizeof hint_path, "%s", games[sel].path);
+            }
+            if (renderer_for_launch(&games[sel], hint_setting, 1) == RENDERER_DEKO3D) l_hint = "A: Launch (deko3d)   B: Exit";
+        }
+
         /* Fixed chrome, drawn last so it sits above any scrolled icons: a header
            banner ("Game Engine Loader") and a footer strip (engine version + game count). */
         SDL_SetRenderDrawColor(ren, 14, 15, 20, 255);
@@ -3085,7 +3161,7 @@ int game_picker_run(void) {
             draw_text_centered(ren, font, itch_footer_hint(), SCREEN_W / 2, footer_y, SCREEN_W / 2 + 80, dim);
         else
             draw_text_centered(ren, font,
-                               picker_l_held() ? (g_cfg.opengl ? "A: Launch (deko3d)   B: Exit" : "A: Launch (OpenGL)   B: Exit") :
+                               picker_l_held() ? l_hint :
                                g_alt_library ? "A: Launch  Hold A: Delete  Y: Game settings  X: Lock  B: Exit" :
                                "A: Launch  Hold A: Delete  Y: Game settings  ZL/ZR: Tabs  B: Exit",
                                SCREEN_W / 2, footer_y, SCREEN_W / 2 + 80, dim);
@@ -3101,13 +3177,6 @@ int game_picker_run(void) {
     /* Record the choice as env vars for renpy.loader.find_switch_archive(). */
     int rv = restart ? 2 : 0;
     if (chosen >= 0 && chosen < count) {
-        /* Settings choose deko3d or OpenGL for Godot games; holding L while launching
-           takes the other one. */
-        if (g_cfg.opengl != launch_l)
-            setenv("GODOT_SWITCH_FORCE_GL", "1", 1);
-        else
-            unsetenv("GODOT_SWITCH_FORCE_GL");
-
         setenv("SWITCH_GAME_ENGINE", games[chosen].engine, 1);
         if (strcmp(games[chosen].engine, "godot") == 0) {
             setenv("GODOT_SWITCH_GAME_PCK", games[chosen].path, 1);
@@ -3117,6 +3186,7 @@ int game_picker_run(void) {
             setenv("GODOT_SWITCH_GAME_CSHARP", games[chosen].csharp ? "1" : "0", 1);
             game_settings gs;
             settings_load(&games[chosen], &gs);
+            setenv("GODOT_SWITCH_RENDERER", renderer_names[renderer_for_launch(&games[chosen], gs.renderer, launch_l)], 1);
             setenv("GODOT_SWITCH_SHADERS", gs.shaders_upfront ? "upfront" : "lazy", 1);
             /* The 3D render scale travels with the extra arguments (Godot 4 only). */
             /* ...as do the quality overrides (--switch-quality, see godot_switch.cpp). */
@@ -3129,6 +3199,8 @@ int game_picker_run(void) {
                 if (gs.render_scale < 100)
                     snprintf(extra_args + strlen(extra_args), sizeof extra_args - strlen(extra_args),
                              "--switch-render-scale=%d.%02d ", gs.render_scale / 100, gs.render_scale % 100);
+                if (gs.large_ui)
+                    strcat(extra_args, "--switch-dpi=96 ");
                 if (gs.physics_30)
                     strcat(extra_args, "--switch-physics=30 ");
                 if (gs.sharpen > 0 && gs.sharpen < SHARPEN_LEVELS)

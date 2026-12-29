@@ -17,9 +17,7 @@ extern AccountUid userID;
 #define RENPY_NRO  ENGINES_DIR "renpy_loader.nro"
 #define GODOT3_NRO ENGINES_DIR "godot3_loader.nro"
 #define GODOT4_NRO ENGINES_DIR "godot4_loader.nro"
-/* Godot 4 built with C#/.NET (module_mono_enabled=yes, mono-nx), for C# games.
-   Needs the .NET 9 class library on the SD card as well (DOTNET_CORELIB). */
-#define GODOT4_MONO_NRO ENGINES_DIR "godot4_mono_loader.nro" /* No longer used: godot4_loader.nro includes .NET (2026-11). */
+/* .NET 9 class library for C# games. */
 #define DOTNET_CORELIB "sdmc:/switch/godot4/dotnet/framework/System.Private.CoreLib.dll"
 /* Godot 3 C# games share that class library. */
 

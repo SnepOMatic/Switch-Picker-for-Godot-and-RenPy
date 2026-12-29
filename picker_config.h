@@ -11,13 +11,50 @@ static const char *const ord_names[ORD_COUNT]  = { "", "engine", "az", "za" };  
 static const char *const ord_labels[ORD_COUNT] = { "", "Engine", "A-Z", "Z-A" };
 #define ORD_MAX 2   /* A-Z and Z-A exclude each other */
 
+/* "Renderer" choices. Default (only for a single game) = the one chosen in Settings. */
+enum { RENDERER_DEFAULT, RENDERER_VULKAN, RENDERER_DEKO3D, RENDERER_OPENGL, RENDERER_COUNT };
+static const char *const renderer_names[] = { "default", "vulkan", "deko3d", "opengl" };                    /* in the files */
+static const char *const renderer_labels[] = { "Default", "Vulkan", "deko3d", "OpenGL" };
+
+/* Does the installed Godot 4 engine have the Vulkan renderer? If so there is a vulkan.txt in
+   its romfs, whose table of file names is read here. Looked up again when the file changes. */
+static int godot4_has_vulkan(void) {
+    static time_t s_time;
+    static off_t s_size;
+    static int s_has;
+    struct stat st;
+    if (stat(GODOT4_NRO, &st) != 0) return 0;
+    if (st.st_mtime == s_time && st.st_size == s_size) return s_has;
+    s_time = st.st_mtime; s_size = st.st_size; s_has = 0;
+
+    FILE *f = fopen(GODOT4_NRO, "rb");
+    if (!f) return 0;
+    uint32_t nro_size = 0;
+    uint64_t asset[2], hdr[10];   /* romfs offset and size;  romfs header */
+    char magic[4];
+    if (fseek(f, 0x18, SEEK_SET) == 0 && fread(&nro_size, 4, 1, f) == 1 &&
+        fseek(f, (long)nro_size, SEEK_SET) == 0 && fread(magic, 1, 4, f) == 4 && !memcmp(magic, "ASET", 4) &&
+        fseek(f, (long)nro_size + 0x28, SEEK_SET) == 0 && fread(asset, 8, 2, f) == 2 && asset[1] >= sizeof hdr &&
+        fseek(f, (long)(nro_size + asset[0]), SEEK_SET) == 0 && fread(hdr, 8, 10, f) == 10 &&
+        hdr[8] > 0 && hdr[8] < 1 << 20) {
+        char *names = malloc(hdr[8]);
+        if (names && fseek(f, (long)(nro_size + asset[0] + hdr[7]), SEEK_SET) == 0 && fread(names, 1, hdr[8], f) == hdr[8])
+            for (uint64_t i = 0; i + 10 <= hdr[8] && !s_has; i++)
+                s_has = !memcmp(names + i, "vulkan.txt", 10);
+        free(names);
+    }
+    fclose(f);
+    return s_has;
+}
+
 typedef struct {
-    int opengl;               /* Godot games use OpenGL instead of deko3d (holding L swaps) */
+    int renderer;             /* RENDERER_*, for Godot games; a game's own settings win over it. Games
+                                 that can't use Vulkan (Godot 3) run on deko3d instead */
     int check_updates;        /* look for new versions when the picker starts */
     int order[ORD_MAX];       /* ORD_*, first = most significant; ORD_NONE ends it */
 } picker_cfg;
 
-static picker_cfg g_cfg = { 0, 1, { ORD_ENGINE, ORD_AZ } };
+static picker_cfg g_cfg = { RENDERER_VULKAN, 1, { ORD_ENGINE, ORD_AZ } };
 
 static void cfg_parse_order(const char *v, int *order) {
     int n = 0;
@@ -47,7 +84,12 @@ static void cfg_load(void) {
         if (!eq) continue;
         *eq = 0;
         char *name = km_trim(line), *value = km_trim(eq + 1);
-        if (!strcasecmp(name, "renderer")) g_cfg.opengl = !strcasecmp(value, "opengl");
+        /* "renderer" is from before Vulkan: "deko3d" there was just the default. */
+        if (!strcasecmp(name, "renderer")) { if (!strcasecmp(value, "opengl")) g_cfg.renderer = RENDERER_OPENGL; }
+        else if (!strcasecmp(name, "godot_renderer")) {
+            for (int i = RENDERER_DEFAULT + 1; i < RENDERER_COUNT; i++)
+                if (!strcasecmp(value, renderer_names[i])) g_cfg.renderer = i;
+        }
         else if (!strcasecmp(name, "check_updates")) g_cfg.check_updates = km_truthy(value);
         else if (!strcasecmp(name, "order")) cfg_parse_order(value, g_cfg.order);
     }
@@ -68,7 +110,8 @@ static int cfg_save(void) {
     FILE *f = fopen(PICKER_CFG, "w");
     if (!f) { printf("[picker] can't write %s\n", PICKER_CFG); return 0; }
     fprintf(f, "# Game Picker settings (+ in the picker).\n");
-    fprintf(f, "renderer = %s\n", g_cfg.opengl ? "opengl" : "deko3d");
+    fprintf(f, "# godot_renderer = vulkan | deko3d | opengl, for games without a choice of their own\n");
+    fprintf(f, "godot_renderer = %s\n", renderer_names[g_cfg.renderer]);
     fprintf(f, "check_updates = %s\n", g_cfg.check_updates ? "yes" : "no");
     fprintf(f, "# order = engine | az | za, most important first (empty: as found on the SD card)\n");
     fprintf(f, "order = %s\n", ord);

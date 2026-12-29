@@ -93,11 +93,6 @@ GODOT3_LTO="$(lto_value "${GODOT3_LTO:-${LTO:-full}}")"
 GODOT4_LTO="$(lto_value "${GODOT4_LTO:-${LTO:-full}}")"
 
 ENGINES=(
-  # The picker itself (game_picker.nro), via its Makefile in a separate object dir
-  # (build_wsl/) so it doesn't disturb Docker/Windows builds. Registered under the
-  # retired "godot4mono" name so the switch-dev build tool can start it; the
-  # result is copied to dist/engines/godot4_mono_loader.nro for nxlink testing.
-  "godot4mono|.|-|mkdir -p romfs/Contents && cp -f splash.png romfs/Contents/ && make -j${JOBS} BUILD=build_wsl|game_picker.nro|godot4_mono_loader.nro"
   # Ren'Py also repacks lib.zip (repack_lib.sh) when a .py under renpy-source is newer
   # than it, so Python-side engine edits reach the device too.
   "renpy|../renpy_switch/RenpySwitch|8.6.2|cp sources/main.c source/main.c && cp sources/game_picker.c source/game_picker.c && cp sources/game_picker.h source/game_picker.h && find build -name 'main.o' -delete 2>/dev/null; ( cd build && make -j${JOBS} ) && { if test ! -f raw/switch/romfs/Contents/lib.zip -o -n \"\$(find renpy-source/renpy renpy-source/renpy.py sources/switch_ssl.py repack_lib.sh \\( -name '*.py' -o -name repack_lib.sh \\) -newer raw/switch/romfs/Contents/lib.zip -print -quit 2>/dev/null)\"; then bash repack_lib.sh; fi; } && bash build_loader.sh|raw/renpy_loader.nro|renpy_loader.nro"
@@ -125,9 +120,10 @@ ENGINES=(
   # GDScript games keep the whole heap (godot-switch/platform/switch/switch_dotnet.cpp).
   # C# games also need the .NET 9 class library in sdmc:/switch/godot4/dotnet/. Objects get a .mono suffix.
   # (Was two builds, godot4 and godot4mono -> godot4_mono_loader.nro, until 2026-11.)
+  # nvk_lib adds the Vulkan renderer (Mesa NVK): see godot4_vulkan below.
   # generate_glue.sh makes the GodotSharp.dll that ships inside the .nro. It builds the
   # Linux editor for that, so it takes a while, but only once per Godot version.
-  "godot4|../godot-switch|-|if [ ! -f thirdparty/uam/generated/glsl/glsl_parser.cpp ]; then bash drivers/deko3d/uam_generate.sh; fi && if ! bash misc/switch/generate_glue.sh; then echo 'C# games will need GodotSharp.dll on the SD card'; fi && scons fast_unsafe=${FAST_UNSAFE:-yes} platform=switch target=template_release deko3d=yes deko3d_debug=${DEKO3D_DEBUG:-no} disable_xr=no disable_path_overrides=no module_mono_enabled=yes mono_nx_root=${MONO_NX_ROOT:-../mono-nx} voxel_gpu=no voxel_sqlite=no voxel_tests=no lto=${GODOT4_LTO:-full} -j${JOBS}|bin/switch_template_release.mono.nro|godot4_loader.nro"
+  "godot4|../godot-switch|-|if [ ! -f thirdparty/uam/generated/glsl/glsl_parser.cpp ]; then bash drivers/deko3d/uam_generate.sh; fi && if ! bash misc/switch/generate_glue.sh; then echo 'C# games will need GodotSharp.dll on the SD card'; fi && scons fast_unsafe=${FAST_UNSAFE:-yes} platform=switch target=template_release deko3d=yes deko3d_debug=${DEKO3D_DEBUG:-no} disable_xr=no disable_path_overrides=no module_mono_enabled=yes mono_nx_root=${MONO_NX_ROOT:-../mono-nx} nvk_lib=\${NVK_LIB:-} voxel_gpu=no voxel_sqlite=no voxel_tests=no lto=${GODOT4_LTO:-full} -j${JOBS}|bin/switch_template_release.mono.nro|godot4_loader.nro"
   # The PC shader baker for Godot 4 games (prebuild_shaders.sh): a Linux x86_64
   # build of the same engine with deko3d_shader_baker=yes, which bakes a game's
   # shaders for the Switch with our uam fork linked in. template_debug: it only runs
@@ -200,6 +196,17 @@ godot4_python() {
   export PYTHONPATH="$dir${PYTHONPATH:+:$PYTHONPATH}"
 }
 
+# The Vulkan driver, if godot-switch's misc/switch/nvk/build.sh has made it.
+godot4_vulkan() {
+  local d
+  [ -n "${NVK_LIB:-}" ] && return 0
+  for d in "$SCRIPT_DIR/../godot-switch/bin/nvk" "$SCRIPT_DIR/dist/nvk"; do
+    if [ -f "$d/libvulkan.a" ]; then export NVK_LIB="$d/libvulkan.a"; return 0; fi
+  done
+  warn "No Vulkan driver, so Godot 4 gets deko3d and OpenGL only. To make it (needs Docker):"
+  warn "  bash ../godot-switch/misc/switch/nvk/build.sh"
+}
+
 # --- run -------------------------------------------------------------------
 mkdir -p "$OUT_DIR"
 want=("$@")
@@ -220,6 +227,8 @@ for row in "${ENGINES[@]}"; do
   fi
 
   [[ "$name" == godot4 || "$name" == baker ]] && { godot4_python || true; }
+
+  [[ "$name" == godot4 ]] && godot4_vulkan
 
   if build_one "$name" "$rel" "$branch" "$cmd" "$artifact" "$dest"; then
     done_ok+=("$name ($branch) -> $dest")

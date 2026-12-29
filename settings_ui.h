@@ -77,7 +77,12 @@ static int settings_ui(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font) {
             if (sel < UPD_COUNT) {
                 char btn[32], info[120];
                 if (set_engine_button(sel, btn, sizeof btn, info, sizeof info)) upd_start(sel);
-            } else if (sel == SET_RENDERER) g_cfg.opengl = !g_cfg.opengl;
+            } else if (sel == SET_RENDERER) {
+                if (g_cfg.renderer == RENDERER_VULKAN && !godot4_has_vulkan()) g_cfg.renderer = RENDERER_DEKO3D;
+                int step = b == SDL_CONTROLLER_BUTTON_DPAD_LEFT ? RENDERER_COUNT - 1 : 1;
+                do g_cfg.renderer = (g_cfg.renderer + step) % RENDERER_COUNT;
+                while (g_cfg.renderer == RENDERER_DEFAULT || (g_cfg.renderer == RENDERER_VULKAN && !godot4_has_vulkan()));
+            }
             else if (sel == SET_CHECK) g_cfg.check_updates = !g_cfg.check_updates;
             else cfg_order_toggle(g_cfg.order, ord_of_row[sel]);
         }
@@ -124,7 +129,12 @@ static int settings_ui(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font) {
                 set_draw_button(ren, font, btn, right, y, en, r == sel);
             } else if (r == SET_RENDERER) {
                 draw_text_left(ren, font, "3D renderer (Godot)", left, y, lc);
-                draw_text_right(ren, font, g_cfg.opengl ? "< OpenGL >" : "< deko3d >", right, y, accent);
+                char val[40];
+                const int vk = g_cfg.renderer == RENDERER_VULKAN && godot4_has_vulkan();
+                snprintf(val, sizeof val, "< %s >", renderer_labels[!vk && g_cfg.renderer == RENDERER_VULKAN ? RENDERER_DEKO3D : g_cfg.renderer]);
+                draw_text_right(ren, font, val, right, y, accent);
+                if (vk)
+                    draw_text_left(ren, font, "Godot 3 games: deko3d", left + 300, y, dim);
             } else if (r == SET_CHECK) {
                 draw_text_left(ren, font, "Check for updates at start", left, y, lc);
                 draw_text_right(ren, font, g_cfg.check_updates ? "< Yes >" : "< No >", right, y, accent);

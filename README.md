@@ -24,7 +24,7 @@ It installs the engines for you and keeps them up to date.
 - **Engines built in to the menu:** install and update them, and the picker itself, from the Switch.
 - **Runs Android builds as they are:** just copy the `.apk` over.
 - **itch.io browser:** search by tag or text and download games straight to the SD card.
-- **Fast graphics:** Godot games use the native deko3d renderer, with OpenGL as a fallback.
+- **Fast graphics:** Vulkan for Godot 4 and deko3d for Godot 3, with OpenGL as a fallback.
 - **Settings for each game:** performance mode, render scale, sharpening, button mapping, icon and more.
 - **Keyboard-only games work too:** the picker can suggest a button mapping from the game's own controls.
 - **Parental lock:** put a PIN on the itch.io tab.
@@ -75,7 +75,7 @@ Not every game will run. Games that rely on Windows or Android plugins, for exam
 | --- | --- | --- |
 | <kbd>A</kbd> or tap | Play | Show the downloads |
 | <kbd>A</kbd> or finger, held for 2 seconds | Delete the game | |
-| <kbd>L</kbd> + <kbd>A</kbd> | Play with the other renderer | |
+| <kbd>L</kbd> + <kbd>A</kbd> | Play with OpenGL (or deko3d, if it already uses OpenGL) | |
 | <kbd>Y</kbd> | Settings for this game (Godot) | Search by tag |
 | <kbd>B</kbd> | Exit | Search by text |
 | <kbd>X</kbd> | | Load more |
@@ -90,7 +90,7 @@ Press <kbd>+</kbd> on either tab.
 - **Engines:** install or update Godot 3, Godot 4, Ren'Py and the picker. When there is something new,
   **+: Update(s) available** shows in the top right. An engine you built yourself also shows *Update*, but is never
   reported as out of date.
-- **3D renderer:** deko3d (default) or OpenGL, for all Godot games.
+- **3D renderer:** for all Godot games, unless a game's own settings choose another. See [Renderers](#renderers).
 - **Order of the games:** choose from *Engine*, *A-Z* and *Z-A*. The first one you choose counts first, so
   *Engine, A-Z* lists the Godot 3 games from A to Z, then Godot 4, then Ren'Py.
 - **Check for updates at start:** on or off.
@@ -100,8 +100,34 @@ checksum matches.
 
 ### Settings for one game
 
-Press <kbd>Y</kbd> on a Godot game for performance mode, 3D render scale, sharpening, anti-aliasing, glow, shadows,
-physics rate, shader compiling, its icon, and mapping buttons to keyboard keys. Some of these are for Godot 4 only.
+Press <kbd>Y</kbd> on a Godot game. The first choice in each row is the default.
+
+| Setting | Choices | For |
+| --- | --- | --- |
+| Performance mode | *Normal*, *Boost*: faster, but uses more battery and gets warmer | Godot 3 and 4 |
+| Renderer | *Default* (the one in Settings), *Vulkan*, *deko3d*, *OpenGL* | Godot 3 and 4; Vulkan for 4 |
+| Face buttons | *By label*: A is the game's "A"; *By position*: B is, as on an Xbox controller | Godot 3 and 4 |
+| Compile shaders | *On first use*, *All up front*: a slow first run, but no stutter later | Godot 4 on deko3d |
+| 3D render scale | *100%*, *90%*, *75%*, *66%*, *50%*: lower is faster and softer; menus stay sharp | Godot 4 |
+| Interface size | *Automatic*, *Large screen*: smaller menus and text, for menus that don't fit | Godot 4 |
+| Sharpening | *Off*, *Low*, *Medium*, *High*: goes well with a lower render scale | Godot 4 |
+| Anti-aliasing | *Game default*, *Off*: a little faster, with rougher edges | Godot 4 |
+| Glow | *Game default*, *Off*: faster | Godot 4 |
+| Soft shadows | *Game default*, *Hard*: faster | Godot 4 |
+| Physics rate | *Game default*, *30 per second*: helps games with a lot of physics | Godot 4 |
+| Icon | *Automatic*, or a picture from the game | Godot 3 and 4 `.pck` |
+| Keyboard mapping | On or off, a preset or the suggested one, and a key for each button | Godot 3 and 4 |
+
+### Renderers
+
+| Renderer | Good for | Not so good |
+| --- | --- | --- |
+| **Vulkan** (default for Godot 4) | The fastest in 3D games, and compiles shaders much quicker | Uses more memory (about 500 MB more in one big game); newer, so less tested |
+| **deko3d** (Godot 3, and Godot 4 without Vulkan) | Uses less memory; works with [shaders compiled on a PC](#compiling-shaders-on-a-pc) | Long pauses the first time a big 3D game runs |
+| **OpenGL** | Games that look wrong with the others | Godot 4: simpler lighting and effects |
+
+If a game doesn't look right or crashes, try another one. Vulkan needs a Godot 4 engine that includes it; with an
+older one the picker uses deko3d.
 
 ### Deleting a game
 
@@ -121,8 +147,9 @@ Forgotten the PIN? Delete `sdmc:/switch/game_picker.lock`. Anyone who can edit t
 | --- | --- |
 | "Full-memory mode required" | Hold <kbd>R</kbd> while starting an installed game to open the homebrew menu, not the album. |
 | A game is greyed out | Its engine isn't installed (<kbd>+</kbd>), or it's a C# game and .NET isn't installed (<kbd>+</kbd>). |
-| The first run stutters | Godot 4 is compiling the game's shaders. They're saved, so later runs are smoother. You can also [compile them on a PC](#compiling-shaders-on-a-pc). |
-| Graphics look wrong | Hold <kbd>L</kbd> while starting the game to use the other renderer. |
+| The first run stutters | Godot 4 is compiling the game's shaders. They're saved, so later runs are smoother. On deko3d you can also [compile them on a PC](#compiling-shaders-on-a-pc). |
+| Graphics look wrong, or it crashes | Press <kbd>Y</kbd> on the game and choose another [renderer](#renderers). |
+| Menus run off the screen | Press <kbd>Y</kbd> on the game and set *Interface size* to *Large screen*. |
 | Buttons do nothing | The game may only read the keyboard. Press <kbd>Y</kbd> on it to map the buttons. |
 
 Still stuck? [Open an issue](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy/issues) with the name of the
@@ -130,7 +157,7 @@ game and these files if you have them: `sdmc:/switch/game_picker.log` and the ne
 
 ## Compiling shaders on a PC
 
-This is optional, and only for Godot 4 games. It avoids the stutter of the first run.
+This is optional, and only for Godot 4 games that use the deko3d renderer. It avoids the stutter of the first run.
 
 1. Once, in WSL or Ubuntu: `sudo apt install python3 xvfb mesa-vulkan-drivers libvulkan1`, then
    `./build_engines.sh baker`. Do this again after engine changes.
@@ -167,7 +194,8 @@ comments describe. Releases are built by GitHub Actions: see [RELEASING.md](RELE
 - [SnepOMatic/SDL3-Switch](https://github.com/SnepOMatic/SDL3-Switch): SDL3 for the Switch
 
 Built with [devkitPro](https://devkitpro.org) and libnx. Thanks to the [Godot](https://godotengine.org) and
-[Ren'Py](https://www.renpy.org) projects, and to [mono-nx](https://github.com/exelix11/mono-nx) for .NET on the Switch.
+[Ren'Py](https://www.renpy.org) projects, and to [mono-nx](https://github.com/exelix11/mono-nx) for .NET on the Switch
+and [mesa-switch](https://github.com/danfromtico/mesa-switch) for Vulkan.
 
 ## License
 
