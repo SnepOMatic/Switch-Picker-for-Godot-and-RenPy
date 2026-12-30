@@ -9,7 +9,7 @@ Browse, download and play Godot 3, Godot 4 and Ren'Py games on a homebrew-enable
 [![Latest release](https://img.shields.io/github/v/release/SnepOMatic/Switch-Picker-for-Godot-and-RenPy?label=release)](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy/releases/latest)
 [![Build](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy/actions/workflows/release.yml/badge.svg)](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy/actions/workflows/release.yml)
 
-[Install](#install) · [Add games](#add-games) · [Controls](#controls) · [Settings](#settings) · [Troubleshooting](#troubleshooting)
+[Install](#install) · [Add games](#add-games) · [Controls](#controls) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [FAQ](#faq)
 
 </div>
 
@@ -121,9 +121,13 @@ Press <kbd>Y</kbd> on a Godot game. The first choice in each row is the default.
 
 ### Renderers
 
+Unless you choose something else, Godot 4 games use **Vulkan** and Godot 3 games use **deko3d**. Change it for all
+games in Settings (<kbd>+</kbd>, *3D renderer*), for one game with <kbd>Y</kbd> (*Renderer*), or for one run by holding
+<kbd>L</kbd> while you start it (OpenGL). A game's own choice comes before the one in Settings.
+
 | Renderer | Good for | Not so good |
 | --- | --- | --- |
-| **Vulkan** (default for Godot 4) | The fastest in 3D games, and compiles shaders much quicker | Uses more memory (about 500 MB more in one big game); newer, so less tested |
+| **Vulkan** (default for Godot 4) | The fastest in 3D games, and compiles shaders much quicker | Uses a little more memory (100 to 200 MB in one big game); newer, so less tested |
 | **deko3d** (Godot 3, and Godot 4 without Vulkan) | Uses less memory; works with [shaders compiled on a PC](#compiling-shaders-on-a-pc) | Long pauses the first time a big 3D game runs |
 | **OpenGL** | Games that look wrong with the others | Godot 4: simpler lighting and effects |
 
@@ -148,13 +152,34 @@ Forgotten the PIN? Delete `sdmc:/switch/game_picker.lock`. Anyone who can edit t
 | --- | --- |
 | "Full-memory mode required" | Hold <kbd>R</kbd> while starting an installed game to open the homebrew menu, not the album. |
 | A game is greyed out | Its engine isn't installed (<kbd>+</kbd>), or it's a C# game and .NET isn't installed (<kbd>+</kbd>). |
-| The first run stutters | Godot 4 is compiling the game's shaders. They're saved, so later runs are smoother. On deko3d you can also [compile them on a PC](#compiling-shaders-on-a-pc). |
+| The first run stutters or freezes | Godot 4 is compiling the game's shaders ([more about that](#faq)). They're saved, so later runs are smoother. On deko3d you can also [compile them on a PC](#compiling-shaders-on-a-pc). |
 | Graphics look wrong, or it crashes | Press <kbd>Y</kbd> on the game and choose another [renderer](#renderers). |
 | Menus run off the screen | Press <kbd>Y</kbd> on the game and set *Interface size* to *Large screen*. |
 | Buttons do nothing | The game may only read the keyboard. Press <kbd>Y</kbd> on it to map the buttons. |
 
 Still stuck? [Open an issue](https://github.com/SnepOMatic/Switch-Picker-for-Godot-and-RenPy/issues) with the name of the
 game and these files if you have them: `sdmc:/switch/game_picker.log` and the newest one in `sdmc:/godot/logs/`.
+
+## FAQ
+
+**What does "Compiling shaders" mean?**
+Shaders are small programs that draw the game. Godot 4 has to turn them into code for the Switch the first time it needs
+them. The game can stand still for up to a minute or so while that happens, but it hasn't crashed: the dots on the
+message keep moving. The result is saved on the SD card, so the next time is much quicker.
+
+**Why does the number go up, from "3 / 10" to "12 / 30"?**
+The second number is how many shaders the game has asked for *so far*, not how many it has. A game asks for them
+when it loads something new, so a new level, character or effect adds more to the list. When it has caught up, the
+message goes away, and the next batch starts from zero again.
+
+**Why is the message still there when the count is finished, or without a count?**
+On Vulkan the graphics driver has some work of its own to do after that, which can't be counted.
+
+**Can I close a game while it's compiling?**
+Yes, from HOME as usual; it can take a few seconds. What was finished is kept.
+
+**Do I have to wait again after an update?**
+Sometimes. A new version of the engine or the game can need new shaders.
 
 ## Compiling shaders on a PC
 
