@@ -115,6 +115,7 @@ Press <kbd>Y</kbd> on a Godot game. The first choice in each row is the default.
 | Glow | *Game default*, *Off*: faster | Godot 4 |
 | Soft shadows | *Game default*, *Hard*: faster | Godot 4 |
 | Physics rate | *Game default*, *30 per second*: helps games with a lot of physics | Godot 4 |
+| Physics engine | *Game default*, *Jolt*: for 3D games where you get stuck in walls or edges | Godot 4 |
 | Icon | *Automatic*, or a picture from the game | Godot 3 and 4 `.pck` |
 | Keyboard mapping | On or off, a preset or the suggested one, and a key for each button | Godot 3 and 4 |
 

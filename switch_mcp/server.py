@@ -342,29 +342,65 @@ def upload_status() -> str:
     return f"{_upload['state']}\n{_upload['result']}"
 
 
+def _merge_settings(text: str, changes: dict[str, str]) -> str:
+    """The .settings text with these keys changed (an empty value: the line goes). Every
+    other line stays as it is."""
+    left = dict(changes)
+    out = []
+    for line in text.splitlines():
+        key = line.split("#", 1)[0].split("=", 1)[0].strip().lower()
+        if key in changes:
+            if left.get(key):
+                out.append(f"{key} = {left[key]}")
+            left.pop(key, None)
+            continue
+        out.append(line)
+    out += [f"{k} = {v}" for k, v in left.items() if v]
+    return "\n".join(out) + "\n"
+
+
 @mcp.tool()
-def set_game_settings(game_file: str, extra: str = "", shaders: str = "lazy", render_scale: int = 100,
-                      clocks: str = "normal") -> str:
-    """Write sdmc:/godot/<game_file>.settings (e.g. game_file 'disc_golf_city.pck').
-    extra: engine arguments the picker appends; render_scale: Godot 4 3D render scale
-    in percent (100/90/75/66/50); clocks: 'normal' or 'boost' (performance mode, both
-    engines). All defaults deletes the file. Only used when the game is started from
-    the picker; launch() takes extra_args itself."""
-    remote = f"/godot/{game_file}.settings"
+def set_game_settings(game_file: str, extra: str | None = None, shaders: str = "", render_scale: int = 0,
+                      clocks: str = "", renderer: str = "", reset: bool = False) -> str:
+    """Change <game_file>.settings on the SD card; what isn't given stays as it is.
+    game_file: a file in sdmc:/godot ('disc_golf_city.pck'), or with its folder
+    ('godot_alt/Some Game.pck'). extra: engine arguments the picker appends, "" removes
+    them (one with a space in it: "--switch-setting=a/b=C D", quotes included); shaders:
+    lazy/upfront; render_scale: Godot 4 3D render scale in percent (100/90/75/66/50);
+    clocks: normal/boost; renderer: default/vulkan/deko3d/opengl. reset: delete the file.
+    Only used when the game is started from the picker; launch() takes extra_args itself."""
+    game_file = game_file.replace("\\", "/").removeprefix("sdmc:").strip("/")
+    if ".." in game_file.split("/"):
+        return "no '..' in game_file: give the folder, e.g. godot_alt/Game.pck"
+    if extra is not None and ("\n" in extra or "#" in extra or len(extra) > 240):
+        return "extra: one line, without '#', of at most 240 characters"
+    if "/" not in game_file:
+        game_file = "godot/" + game_file
+    folder, name = os.path.split(game_file)
     f = _ftp()
-    if not extra and shaders != "upfront" and render_scale == 100 and clocks != "boost":
-        try:
-            f.delete(remote)
-        except ftplib.all_errors:
-            pass
-        f.quit()
-        return f"removed {remote}"
-    text = (f"# written by switch_mcp\nshaders = {shaders}\nrender_scale = {render_scale}\n"
-            f"clocks = {clocks}\n"
-            + (f"extra = {extra}\n" if extra else ""))
-    f.storbinary(f"STOR {remote}", io.BytesIO(text.encode()))
-    f.quit()
-    return f"wrote {remote}:\n{text}"
+    try:
+        if name not in _ftp_list(f, _remote(folder)):
+            return f"no such game: /{game_file}"
+        remote = f"/{game_file}.settings"
+        if reset:
+            try:
+                f.delete(remote)
+            except ftplib.all_errors:
+                pass
+            return f"removed {remote}"
+        old = io.BytesIO()
+        if name + ".settings" in _ftp_list(f, _remote(folder)):
+            f.retrbinary(f"RETR {remote}", old.write)  # An error here must not lose the file.
+        changes = {k: v for k, v in (("shaders", shaders), ("clocks", clocks), ("renderer", renderer)) if v}
+        if render_scale:
+            changes["render_scale"] = str(render_scale)
+        if extra is not None:
+            changes["extra"] = extra
+        text = _merge_settings(old.getvalue().decode("utf-8", "replace"), changes)
+        f.storbinary(f"STOR {remote}", io.BytesIO(text.encode()))
+        return f"wrote {remote}:\n{text}"
+    finally:
+        f.close()
 
 
 @mcp.tool()

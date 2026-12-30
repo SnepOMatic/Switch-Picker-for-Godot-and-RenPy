@@ -2107,6 +2107,7 @@ typedef struct {
     int boost;             /* Godot 3 + 4: boost-profile CPU/GPU/memory clocks (--switch-clocks=boost) */
     int buttons_positional;/* Godot 3 + 4: Switch B = joypad "A" (SDL layout) instead of by label */
     int physics_30;        /* Godot 4: physics at 30 ticks/s, max 3 steps per frame (--switch-physics=30) */
+    int jolt;              /* Godot 4: Jolt for 3D physics, whatever the game asks for (JOLT_ARG) */
     int sharpen;           /* Godot 4: image sharpening (FSR 1 RCAS), 0 off .. SHARPEN_LEVELS-1 */
     char extra[256];       /* "extra = ...": hand-written engine arguments, appended at launch */
     char icon[256];        /* "icon = <path in pack>": grid icon chosen in Game settings ("" = automatic) */
@@ -2145,6 +2146,9 @@ static const char *const sharpen_labels[] = { "Off", "Low", "Medium", "High" };
 static const char *const sharpen_args[] = { "", "0.3", "0.6", "0.9" };
 #define SHARPEN_LEVELS 4
 
+/* "Physics engine: Jolt". */
+#define JOLT_ARG "\"--switch-setting=physics/3d/physics_engine=Jolt Physics\""
+
 static void settings_path_for(const game_entry *g, char *out, size_t osz) {
     snprintf(out, osz, "%s.settings", g->path);
 }
@@ -2180,6 +2184,7 @@ static void settings_load(const game_entry *g, game_settings *s) {
         else if (!strcasecmp(name, "clocks")) s->boost = !strcasecmp(value, "boost");
         else if (!strcasecmp(name, "buttons")) s->buttons_positional = !strcasecmp(value, "positional");
         else if (!strcasecmp(name, "physics")) s->physics_30 = atoi(value) == 30;
+        else if (!strcasecmp(name, "physics_engine")) s->jolt = !strcasecmp(value, "jolt");
         else if (!strcasecmp(name, "sharpen")) {
             for (int i = 0; i < SHARPEN_LEVELS; i++)
                 if (!strcasecmp(value, sharpen_names[i])) s->sharpen = i;
@@ -2188,12 +2193,21 @@ static void settings_load(const game_entry *g, game_settings *s) {
         else if (!strcasecmp(name, "icon")) snprintf(s->icon, sizeof s->icon, "%s", pck_strip_res(value));
     }
     fclose(f);
+    /* Written by hand in "extra" before there was a row for it. */
+    char *old = strstr(s->extra, JOLT_ARG);
+    if (old) {
+        s->jolt = 1;
+        const char *rest = old + strlen(JOLT_ARG);
+        while (*rest == ' ') rest++;
+        memmove(old, rest, strlen(rest) + 1);
+        for (size_t n = strlen(s->extra); n > 0 && s->extra[n - 1] == ' '; n--) s->extra[n - 1] = 0;
+    }
 }
 
 static void settings_save(const game_entry *g, const game_settings *s) {
     char path[700];
     settings_path_for(g, path, sizeof path);
-    if (s->renderer == RENDERER_DEFAULT && !s->shaders_upfront && s->render_scale == 100 && !s->large_ui && !s->aa_off && !s->glow_off && !s->hard_shadows && !s->boost && !s->buttons_positional && !s->physics_30 && !s->sharpen && !s->extra[0] && !s->icon[0]) {   /* All defaults: no file. */
+    if (s->renderer == RENDERER_DEFAULT && !s->shaders_upfront && s->render_scale == 100 && !s->large_ui && !s->aa_off && !s->glow_off && !s->hard_shadows && !s->boost && !s->buttons_positional && !s->physics_30 && !s->jolt && !s->sharpen && !s->extra[0] && !s->icon[0]) {   /* All defaults: no file. */
         remove(path);
         return;
     }
@@ -2223,6 +2237,8 @@ static void settings_save(const game_entry *g, const game_settings *s) {
     fprintf(f, "buttons = %s\n", s->buttons_positional ? "positional" : "labels");
     fprintf(f, "# physics = 60 | 30   (Godot 4: physics ticks per second; 30 halves physics CPU time)\n");
     fprintf(f, "physics = %d\n", s->physics_30 ? 30 : 60);
+    fprintf(f, "# physics_engine = default | jolt   (Godot 4, 3D games: Jolt instead of the game's own choice)\n");
+    fprintf(f, "physics_engine = %s\n", s->jolt ? "jolt" : "default");
     if (s->icon[0]) fprintf(f, "# icon = <image path inside the game's pack>   (picker grid icon; remove for automatic)\nicon = %s\n", s->icon);
     if (s->extra[0]) fprintf(f, "extra = %s\n", s->extra);
     else fprintf(f, "# extra = <engine arguments, e.g. --switch-debug-draw=unshaded>\n");
@@ -2244,11 +2260,12 @@ static void settings_save(const game_entry *g, const game_settings *s) {
 #define KM_ROW_GLOW 8
 #define KM_ROW_SHADOWS 9
 #define KM_ROW_PHYSICS 10
-#define KM_ROW_ICON 11
-#define KM_ROW_ENABLED 12
-#define KM_ROW_JOYPAD 13
-#define KM_ROW_PRESET 14
-#define KM_ROW_FIRST_INPUT 15
+#define KM_ROW_JOLT 11
+#define KM_ROW_ICON 12
+#define KM_ROW_ENABLED 13
+#define KM_ROW_JOYPAD 14
+#define KM_ROW_PRESET 15
+#define KM_ROW_FIRST_INPUT 16
 #define KM_ROWS (KM_ROW_FIRST_INPUT + KM_INPUTS)
 
 /* Returns 1 if a changed grid icon choice was saved (caller reloads the tile). */
@@ -2358,6 +2375,7 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
                     else if (sel == KM_ROW_GLOW) { if (is_g4) gs.glow_off = !gs.glow_off; }
                     else if (sel == KM_ROW_SHADOWS) { if (is_g4) gs.hard_shadows = !gs.hard_shadows; }
                     else if (sel == KM_ROW_PHYSICS) { if (is_g4) gs.physics_30 = !gs.physics_30; }
+                    else if (sel == KM_ROW_JOLT) { if (is_g4) gs.jolt = !gs.jolt; }
                     else if (sel == KM_ROW_ICON) {
                         if (is_pck && n_icons > 0) {
                             int step = d > 0 ? 1 : -1;
@@ -2385,6 +2403,7 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
                     else if (sel == KM_ROW_GLOW) { if (is_g4) gs.glow_off = !gs.glow_off; }
                     else if (sel == KM_ROW_SHADOWS) { if (is_g4) gs.hard_shadows = !gs.hard_shadows; }
                     else if (sel == KM_ROW_PHYSICS) { if (is_g4) gs.physics_30 = !gs.physics_30; }
+                    else if (sel == KM_ROW_JOLT) { if (is_g4) gs.jolt = !gs.jolt; }
                     else if (sel == KM_ROW_ICON) {
                         if (is_pck && n_icons > 0) icon_idx = (icon_idx + 2) % (n_icons + 1) - 1;
                     }
@@ -2504,6 +2523,11 @@ static int settings_screen(SDL_Renderer *ren, TTF_Font *big, TTF_Font *font, con
                 label = "Physics rate";
                 value = !is_g4 ? "Game default (Godot 3)" : gs.physics_30 ? "30 per second" : "Game default";
                 snprintf(acts, sizeof acts, "%s", is_g4 && gs.physics_30 ? "less CPU for physics-heavy games" : "");
+            }
+            else if (r == KM_ROW_JOLT) {
+                label = "Physics engine";
+                value = !is_g4 ? "Game default (Godot 3)" : gs.jolt ? "Jolt" : "Game default";
+                snprintf(acts, sizeof acts, "%s", is_g4 && gs.jolt ? "3D games: try if you get stuck in walls" : "");
             }
             else if (r == KM_ROW_ICON) {
                 label = "Icon";
@@ -3190,7 +3214,7 @@ int game_picker_run(void) {
             setenv("GODOT_SWITCH_SHADERS", gs.shaders_upfront ? "upfront" : "lazy", 1);
             /* The 3D render scale travels with the extra arguments (Godot 4 only). */
             /* ...as do the quality overrides (--switch-quality, see godot_switch.cpp). */
-            char extra_args[400] = "";
+            char extra_args[640] = "";
             if (gs.boost)   /* Performance mode: both engines take this. */
                 snprintf(extra_args, sizeof extra_args, "--switch-clocks=boost ");
             if (gs.buttons_positional)   /* Both engines; labels is their default. */
@@ -3203,6 +3227,8 @@ int game_picker_run(void) {
                     strcat(extra_args, "--switch-dpi=96 ");
                 if (gs.physics_30)
                     strcat(extra_args, "--switch-physics=30 ");
+                if (gs.jolt)
+                    strcat(extra_args, JOLT_ARG " ");
                 if (gs.sharpen > 0 && gs.sharpen < SHARPEN_LEVELS)
                     snprintf(extra_args + strlen(extra_args), sizeof extra_args - strlen(extra_args),
                              "--switch-sharpen=%s ", sharpen_args[gs.sharpen]);
