@@ -20,7 +20,7 @@ INCLUDES	:=	.
 ROMFS		:=	romfs
 
 APP_TITLE	:=	Game Picker
-APP_AUTHOR	:=	It's Rhew!
+APP_AUTHOR	:=	SnepOMatic
 # 1.0.<build>: build_number goes up by one on every build (the $(BUILD) rule)
 APP_VERSION	:=	1.0.$(strip $(shell cat $(TOPDIR)/build_number 2>/dev/null || echo 0))
 
